@@ -18,11 +18,6 @@ import (
 // success, or an NEX result code on failure. Parameters remain service-defined.
 type MethodHandler func(context.Context, *Session, []byte) ([]byte, uint32)
 
-type methodKey struct {
-	protocol uint32
-	method   uint32
-}
-
 // Server accepts PRUDPLite WebSocket connections and dispatches RMC methods.
 // Deploy it behind TLS so clients use WSS.
 type Server struct {
@@ -35,7 +30,7 @@ type Server struct {
 	ConnectHandler     func(context.Context, *Session, []byte) ([]byte, uint32)
 
 	mu        sync.RWMutex
-	handlers  map[methodKey]MethodHandler
+	handlers  map[uint32]map[uint32]MethodHandler
 	endpoints map[byte]*EndPoint
 }
 
@@ -49,7 +44,7 @@ func NewServer() *Server {
 		},
 		MaxFragmentPayload: 1300,
 		MaxMessageSize:     4 << 20,
-		handlers:           make(map[methodKey]MethodHandler),
+		handlers:           make(map[uint32]map[uint32]MethodHandler),
 		endpoints:          map[byte]*EndPoint{1: NewEndPoint(1)},
 	}
 }
@@ -68,12 +63,20 @@ func (s *Server) ListenAndServe(addr string) error {
 
 // Handle registers or replaces one RMC method handler.
 func (s *Server) Handle(protocol, method uint32, handler MethodHandler) {
+	if s == nil || handler == nil {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.handlers == nil {
-		s.handlers = make(map[methodKey]MethodHandler)
+		s.handlers = make(map[uint32]map[uint32]MethodHandler)
 	}
-	s.handlers[methodKey{protocol: protocol, method: method}] = handler
+	methods := s.handlers[protocol]
+	if methods == nil {
+		methods = make(map[uint32]MethodHandler)
+		s.handlers[protocol] = methods
+	}
+	methods[method] = handler
 }
 
 // Endpoint returns the endpoint bound to a PRUDPLite destination port.
@@ -102,15 +105,35 @@ func (s *Server) BindPRUDPEndPoint(endpoint *EndPoint) { s.BindEndPoint(endpoint
 // Register installs a protocol implementation on the default authentication
 // endpoint (port 1).
 func (s *Server) Register(protocol Protocol) {
-	if protocol != nil {
-		protocol.RegisterEndpoint(s.Endpoint(1))
+	if s == nil || protocol == nil {
+		return
 	}
+	endpoint := s.Endpoint(1)
+	if endpoint == nil {
+		endpoint = NewEndPoint(1)
+		s.BindEndPoint(endpoint)
+	}
+	endpoint.Register(protocol)
+}
+
+// RegisterProtocols installs protocol implementations on the default
+// authentication endpoint (port 1).
+func (s *Server) RegisterProtocols(protocols ...Protocol) {
+	if s == nil {
+		return
+	}
+	endpoint := s.Endpoint(1)
+	if endpoint == nil {
+		endpoint = NewEndPoint(1)
+		s.BindEndPoint(endpoint)
+	}
+	endpoint.RegisterProtocols(protocols...)
 }
 
 func (s *Server) lookup(protocol, method uint32) MethodHandler {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.handlers[methodKey{protocol: protocol, method: method}]
+	return s.handlers[protocol][method]
 }
 
 // ServeHTTP upgrades a WebSocket and serves the NEX session until disconnect.

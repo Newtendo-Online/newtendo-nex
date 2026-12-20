@@ -83,6 +83,11 @@ server.BindPRUDPEndPoint(secure)
 log.Fatal(server.ListenAndServe(":8080"))
 ```
 
+`EndPoint.ProtocolIDs` liste les protocoles installés sur un endpoint.
+`nex.KnownProtocols` et `nex.ProtocolName` donnent les noms des IDs communs;
+les IDs propres à un jeu restent valides et peuvent être enregistrés avec
+`Handle(protocolID, methodID, handler)`.
+
 Le serveur HTTP doit être publié derrière TLS pour recevoir les connexions WSS
 de la console. L’application fournit les comptes, clés, politiques de ticket
 et méthodes propres au jeu.
