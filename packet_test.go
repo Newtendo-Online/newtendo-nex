@@ -81,6 +81,14 @@ func TestPacketLiteRoundTrip(t *testing.T) {
 			name:   "PING",
 			packet: Packet{Type: TypePing},
 		},
+		{
+			name: "Pia keepalive",
+			packet: Packet{
+				Type:     TypePiaKeepalive,
+				Flags:    FlagNeedACK,
+				PacketID: 0x2345,
+			},
+		},
 	}
 
 	for _, testCase := range cases {
@@ -423,5 +431,15 @@ func TestPRUDPLiteClientServerRMCCall(t *testing.T) {
 	reader := NewReader(response.Parameters)
 	if !reader.Bool() || reader.Err() != nil || reader.Remaining() != 0 {
 		t.Fatalf("unexpected health response: %x", response.Parameters)
+	}
+	if err := client.Send(ctx, Packet{Type: TypePiaKeepalive, Flags: FlagNeedACK, PacketID: 0x2345}); err != nil {
+		t.Fatalf("send Pia keepalive: %v", err)
+	}
+	ack, err := client.Receive(ctx)
+	if err != nil {
+		t.Fatalf("receive Pia keepalive ack: %v", err)
+	}
+	if ack.Type != TypePiaKeepalive || ack.Flags&FlagACK == 0 || ack.PacketID != 0x2345 {
+		t.Fatalf("unexpected Pia keepalive ack: %#v", ack)
 	}
 }

@@ -155,9 +155,9 @@ tronquées ou incohérentes.
 
 ## Portée
 
-Le profil réseau est PRUDPLite Switch : les types de paquets exposés sont SYN,
-CONNECT, DATA, DISCONNECT et PING. `RMCMessage` accepte les IDs de protocoles
-étendus et encode les réponses réussies ou en erreur. Les clients de service
+Le profil réseau est PRUDPLite Switch : les types exposés sont SYN, CONNECT,
+DATA, DISCONNECT, PING et le keepalive Pia type 8. `RMCMessage` accepte les IDs
+de protocoles étendus et encode les réponses réussies ou en erreur. Les clients de service
 exposent `Call(ctx, methodID, paramètresEncodés)` pour conserver l’accès aux
 méthodes dont les paramètres changent selon la version NEX ou le jeu. Les
 structures de ces variantes doivent être fournies par le code du jeu via

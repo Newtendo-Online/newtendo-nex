@@ -217,6 +217,15 @@ func (s *Session) handlePacket(packet Packet) error {
 			Flags:    FlagACK,
 			PacketID: packet.PacketID,
 		})
+	case TypePiaKeepalive:
+		if packet.Flags&FlagACK != 0 {
+			return nil
+		}
+		return s.sendPacket(Packet{
+			Type:     TypePiaKeepalive,
+			Flags:    FlagACK,
+			PacketID: packet.PacketID,
+		})
 	case TypeDisconnect:
 		for i := 0; i < 3; i++ {
 			if err := s.sendPacket(Packet{Type: TypeDisconnect, Flags: FlagACK, PacketID: packet.PacketID}); err != nil {

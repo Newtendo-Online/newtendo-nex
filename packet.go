@@ -17,7 +17,7 @@ const (
 	LiteHeaderSize      = 12
 )
 
-// PacketType is one of the five packet types used by Switch PRUDPLite.
+// PacketType is a packet type used by Switch PRUDPLite/Pia.
 type PacketType uint8
 
 const (
@@ -27,6 +27,10 @@ const (
 	TypeDisconnect
 	TypePing
 )
+
+// TypePiaKeepalive is the undocumented Pia packet 8 used as a reliable
+// keepalive by some title/client versions.
+const TypePiaKeepalive PacketType = 8
 
 const (
 	FlagACK uint16 = 1 << iota
@@ -76,7 +80,7 @@ func (packet Packet) Encode() ([]byte, error) { return EncodePacket(&packet) }
 
 // EncodePacket serializes one Switch PRUDPLite packet.
 func EncodePacket(packet *Packet) ([]byte, error) {
-	if packet == nil || packet.Type > TypePing || packet.Flags > 0x0fff {
+	if packet == nil || !supportedPacketType(packet.Type) || packet.Flags > 0x0fff {
 		return nil, ErrMalformedPacket
 	}
 	if packet.SourceType > 0x0f || packet.DestType > 0x0f {
@@ -166,7 +170,7 @@ func Decode(data []byte) (Packet, error) {
 	packet.Type = PacketType(typeFlags & 0x0f)
 	packet.Flags = typeFlags >> 4
 	packet.PacketID = binary.LittleEndian.Uint16(data[10:12])
-	if packet.Type > TypePing {
+	if !supportedPacketType(packet.Type) {
 		return Packet{}, fmt.Errorf("%w: unsupported Switch packet type %d", ErrMalformedPacket, packet.Type)
 	}
 
@@ -175,6 +179,10 @@ func Decode(data []byte) (Packet, error) {
 	}
 	packet.Payload = append([]byte(nil), data[LiteHeaderSize+optionSize:]...)
 	return packet, nil
+}
+
+func supportedPacketType(packetType PacketType) bool {
+	return packetType <= TypePing || packetType == TypePiaKeepalive
 }
 
 func decodePacketOptions(packet *Packet, data []byte) error {
