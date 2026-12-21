@@ -138,7 +138,7 @@ paramètres et décoder strictement les réponses. Les extensions de jeu peuvent
 conserver leurs propres structures tout en réutilisant le transport commun.
 
 ```go
-tournaments, err := nex.NewMarioKart8TournamentClient(client).Search(ctx)
+tournaments, err := nex.NewTournamentClient(client).Search(ctx)
 if err != nil {
     return err
 }
@@ -147,9 +147,11 @@ for _, tournament := range tournaments {
 }
 ```
 
-Le client MK8 conserve le blob de tournoi opaque, car son contenu varie selon
-la version du jeu. Les tests figent les IDs de méthodes, l’ordre little-endian,
-l’enveloppe version/taille et le rejet des réponses tronquées ou incohérentes.
+Le client conserve le blob de tournoi opaque, car son contenu varie selon le
+jeu et sa version. Les IDs et l’enveloppe version/taille sont validés à partir
+du format documenté dans la capture MK8; les autres jeux peuvent réutiliser ces
+IDs avec un contenu différent. Les tests vérifient aussi le rejet des réponses
+tronquées ou incohérentes.
 
 ## Portée
 
