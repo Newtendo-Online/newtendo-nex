@@ -19,28 +19,26 @@ const (
 type PacketType uint8
 
 const (
-	PacketSYN PacketType = iota
-	PacketConnect
-	PacketData
-	PacketDisconnect
-	PacketPing
+	PacketSYN          PacketType = 0x00
+	PacketConnect      PacketType = 0x01
+	PacketData         PacketType = 0x02
+	PacketDisconnect   PacketType = 0x03
+	PacketPing         PacketType = 0x04
+	PacketPiaKeepalive PacketType = 0x08
 )
 
-const PacketPiaKeepalive PacketType = 8
-
 const (
-	FlagACK uint16 = 1 << iota
-	FlagReliable
-	FlagNeedACK
-	FlagHasSize
+	FlagACK      uint16 = 0x0001
+	FlagReliable uint16 = 0x0002
+	FlagNeedACK  uint16 = 0x0004
+	FlagHasSize  uint16 = 0x0008
+	FlagMultiACK uint16 = 0x0200
 )
 
-const FlagMultiACK uint16 = 0x0200
-
 const (
-	optionSupport byte = iota
-	optionConnectionSignature
-	optionLiteSignature byte = 0x80
+	optionSupport             byte = 0x00
+	optionConnectionSignature byte = 0x01
+	optionLiteSignature       byte = 0x80
 )
 
 var ErrMalformedPacket = errors.New("nex: malformed PRUDPLite packet")
