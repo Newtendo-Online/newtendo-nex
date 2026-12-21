@@ -133,6 +133,24 @@ response, err := client.Call(
 )
 ```
 
+Les clients de protocole exposent `CallTyped` et `NotifyTyped` pour encoder les
+paramètres et décoder strictement les réponses. Les extensions de jeu peuvent
+conserver leurs propres structures tout en réutilisant le transport commun.
+
+```go
+tournaments, err := nex.NewMarioKart8TournamentClient(client).Search(ctx)
+if err != nil {
+    return err
+}
+for _, tournament := range tournaments {
+    log.Printf("MK8 tournament version=%d, blob=%d bytes", tournament.Version, len(tournament.Data))
+}
+```
+
+Le client MK8 conserve le blob de tournoi opaque, car son contenu varie selon
+la version du jeu. Les tests figent les IDs de méthodes, l’ordre little-endian,
+l’enveloppe version/taille et le rejet des réponses tronquées ou incohérentes.
+
 ## Portée
 
 Le profil réseau est PRUDPLite Switch : les types de paquets exposés sont SYN,

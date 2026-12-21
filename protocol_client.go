@@ -22,6 +22,11 @@ type ProtocolClient struct {
 	ProtocolID uint16
 }
 
+// NewProtocolClient creates a client for a common or game-defined protocol ID.
+func NewProtocolClient(invoker RMCInvoker, protocolID uint16) ProtocolClient {
+	return ProtocolClient{Invoker: invoker, ProtocolID: protocolID}
+}
+
 // Call sends raw method parameters to this protocol and returns the raw
 // response parameters. Method-specific codecs are kept in protocol files.
 func (client ProtocolClient) Call(ctx context.Context, methodID uint32, parameters []byte) ([]byte, error) {
@@ -48,6 +53,41 @@ func (client ProtocolClient) Notify(ctx context.Context, methodID uint32, parame
 		return errors.New("nex: RMC invoker does not support no-response calls")
 	}
 	return sender.SendRMC(ctx, client.ProtocolID, methodID, parameters)
+}
+
+// CallTyped encodes a method request and decodes its response with caller-
+// supplied codecs. It rejects trailing response bytes after decode completes.
+// Game-specific clients can use this to keep their wire formats typed without
+// adding title-specific structures to the shared NEX package.
+func (client ProtocolClient) CallTyped(
+	ctx context.Context,
+	methodID uint32,
+	encode func(*Writer) error,
+	decode func(*Reader) error,
+) error {
+	parameters, err := encodeMethodParameters(encode)
+	if err != nil {
+		return err
+	}
+	response, err := client.Call(ctx, methodID, parameters)
+	if err != nil {
+		return err
+	}
+	return decodeMethodResponse(response, decode)
+}
+
+// NotifyTyped encodes a no-response method request with a caller-supplied
+// parameter codec.
+func (client ProtocolClient) NotifyTyped(
+	ctx context.Context,
+	methodID uint32,
+	encode func(*Writer) error,
+) error {
+	parameters, err := encodeMethodParameters(encode)
+	if err != nil {
+		return err
+	}
+	return client.Notify(ctx, methodID, parameters)
 }
 
 func encodeMethodParameters(encode func(*Writer) error) ([]byte, error) {
