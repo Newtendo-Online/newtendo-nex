@@ -133,47 +133,56 @@ func (c *Client) Connect(ctx context.Context) error {
 
 // Call sends one RMC request and waits for its matching response. Calls on one
 // connection are serialized; service parameters and result bytes are opaque.
-func (c *Client) Call(ctx context.Context, protocol uint16, method uint32, params []byte) (RMCResponse, error) {
+func (c *Client) Call(ctx context.Context, protocol uint16, method uint32, params []byte) (RMCMessage, error) {
 	c.callMu.Lock()
 	defer c.callMu.Unlock()
 	if !c.connected {
-		return RMCResponse{}, errors.New("nex: call Connect before Call")
+		return RMCMessage{}, errors.New("nex: call Connect before Call")
 	}
 
-	request := RMCRequest{
-		ProtocolID: protocol,
-		CallID:     c.callID.Add(1),
-		MethodID:   method,
-		Parameters: params,
-	}
+	request := NewRMCRequest(protocol, c.callID.Add(1), method, params)
 	payload, err := request.MarshalBinary()
 	if err != nil {
-		return RMCResponse{}, err
+		return RMCMessage{}, err
 	}
 	if err := c.Send(ctx, Packet{Type: TypeData, Flags: FlagReliable | FlagNeedACK, Payload: payload}); err != nil {
-		return RMCResponse{}, err
+		return RMCMessage{}, err
 	}
 
 	for {
 		packet, err := c.Receive(ctx)
 		if err != nil {
-			return RMCResponse{}, err
+			return RMCMessage{}, err
 		}
 		if packet.Type != TypeData || packet.Flags&FlagACK != 0 {
 			continue
 		}
-		response, err := ParseRMCResponse(packet.Payload)
+		response, err := ParseRMCMessage(packet.Payload)
 		if err != nil {
-			return RMCResponse{}, err
+			return RMCMessage{}, err
 		}
 		if response.CallID != request.CallID {
 			continue
 		}
-		if !response.Success {
+		if !response.IsSuccess {
 			return response, RMCError{Code: response.ErrorCode}
 		}
 		return response, nil
 	}
+}
+
+// SendRMC sends an RMC request without waiting for a method response. It is
+// intended for NEX methods marked no-response by their protocol definition.
+func (c *Client) SendRMC(ctx context.Context, protocol uint16, method uint32, params []byte) error {
+	if !c.connected {
+		return errors.New("nex: call Connect before SendRMC")
+	}
+	request := NewRMCRequest(protocol, c.callID.Add(1), method, params)
+	payload, err := request.MarshalBinary()
+	if err != nil {
+		return err
+	}
+	return c.Send(ctx, Packet{Type: TypeData, Flags: FlagReliable | FlagNeedACK, Payload: payload})
 }
 
 // Send writes a PRUDPLite packet, splitting DATA payloads when needed.

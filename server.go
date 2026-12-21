@@ -170,6 +170,7 @@ type Session struct {
 	destType     byte
 	connSig      []byte
 	seq          atomic.Uint32
+	rmcCallID    atomic.Uint32
 	reassembler  Reassembler
 }
 
@@ -339,9 +340,12 @@ func (s *Session) writePacket(packet Packet) error {
 }
 
 func (s *Session) handleRMC(data []byte) error {
-	request, err := ParseRMCRequest(data)
+	request, err := ParseRMCMessage(data)
 	if err != nil {
 		return err
+	}
+	if !request.IsRequest {
+		return errors.New("nex: received an RMC response where a request was expected")
 	}
 
 	var handler MethodHandler
@@ -351,16 +355,18 @@ func (s *Session) handleRMC(data []byte) error {
 	if handler == nil {
 		handler = s.server.lookup(uint32(request.ProtocolID), request.MethodID)
 	}
-	response := RMCResponse{
+	response := RMCMessage{
 		ProtocolID: request.ProtocolID,
+		IsSuccess:  true,
 		CallID:     request.CallID,
 		MethodID:   request.MethodID,
 	}
 	if handler == nil {
 		response.ErrorCode = uint32(ErrCoreNotImplemented)
+		response.IsSuccess = false
 	} else {
-		response.Data, response.ErrorCode = handler(s.ctx, s, request.Parameters)
-		response.Success = response.ErrorCode == 0
+		response.Parameters, response.ErrorCode = handler(s.ctx, s, request.Parameters)
+		response.IsSuccess = response.ErrorCode == 0
 	}
 
 	data, err = response.MarshalBinary()
@@ -373,6 +379,26 @@ func (s *Session) handleRMC(data []byte) error {
 // SendNotification sends an unsolicited encoded RMC notification packet.
 func (s *Session) SendNotification(payload []byte) error {
 	return s.sendPacket(Packet{Type: TypeData, Flags: FlagReliable | FlagNeedACK, Payload: payload})
+}
+
+// PushNotification sends a Switch NotificationEvent as an unsolicited RMC
+// request from the server to this session.
+func (s *Session) PushNotification(event NotificationEvent) error {
+	writer := NewWriter()
+	if err := EncodeStructure(writer, &event); err != nil {
+		return err
+	}
+	parameters, err := writer.Bytes()
+	if err != nil {
+		return err
+	}
+	callID := 0xfffe0000 + s.rmcCallID.Add(1)
+	message := NewRMCRequest(ProtocolNotifications, callID, NotificationMethodProcessEvent, parameters)
+	data, err := message.MarshalBinary()
+	if err != nil {
+		return err
+	}
+	return s.SendNotification(data)
 }
 
 // SendPacket sends an application-owned PRUDPLite packet on this session.

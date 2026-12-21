@@ -268,18 +268,13 @@ func TestNEXStreamsAndStationURL(t *testing.T) {
 	}
 }
 
-func TestRMCRequestAndResponseRoundTrip(t *testing.T) {
-	request := RMCRequest{
-		ProtocolID: 0x123,
-		CallID:     0x4567,
-		MethodID:   0x09ab,
-		Parameters: []byte{1, 2, 3, 4},
-	}
+func TestRMCMessageRequestAndResponseRoundTrip(t *testing.T) {
+	request := NewRMCRequest(0x123, 0x4567, 0x09ab, []byte{1, 2, 3, 4})
 	encodedRequest, err := request.MarshalBinary()
 	if err != nil {
 		t.Fatal(err)
 	}
-	decodedRequest, err := ParseRMCRequest(encodedRequest)
+	decodedRequest, err := ParseRMCMessage(encodedRequest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,23 +282,71 @@ func TestRMCRequestAndResponseRoundTrip(t *testing.T) {
 		t.Fatalf("request round trip mismatch: got %#v want %#v", decodedRequest, request)
 	}
 
-	response := RMCResponse{
-		ProtocolID: request.ProtocolID,
-		Success:    true,
-		CallID:     request.CallID,
-		MethodID:   request.MethodID,
-		Data:       []byte{9, 8, 7},
-	}
+	response := NewRMCSuccess(request.ProtocolID, request.CallID, request.MethodID, []byte{9, 8, 7})
 	encodedResponse, err := response.MarshalBinary()
 	if err != nil {
 		t.Fatal(err)
 	}
-	decodedResponse, err := ParseRMCResponse(encodedResponse)
+	decodedResponse, err := ParseRMCMessage(encodedResponse)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(decodedResponse, response) {
 		t.Fatalf("response round trip mismatch: got %#v want %#v", decodedResponse, response)
+	}
+}
+
+func TestRMCMessageErrorAndExtendedProtocolRoundTrip(t *testing.T) {
+	request := NewRMCRequest(ProtocolRanking, 77, 12, []byte{0xaa})
+	encodedRequest, err := request.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	decodedRequest, err := ParseRMCMessage(encodedRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decodedRequest.ProtocolID != ProtocolRanking || decodedRequest.MethodID != 12 || decodedRequest.CallID != 77 {
+		t.Fatalf("extended protocol request mismatch: %#v", decodedRequest)
+	}
+
+	response := NewRMCError(ProtocolRanking, 77, uint32(ErrCoreNotImplemented))
+	encodedResponse, err := response.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	decodedResponse, err := ParseRMCMessage(encodedResponse)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decodedResponse.IsRequest || decodedResponse.IsSuccess || decodedResponse.CallID != 77 || decodedResponse.ErrorCode != uint32(ErrCoreNotImplemented) {
+		t.Fatalf("RMC error response mismatch: %#v", decodedResponse)
+	}
+}
+
+func TestSwitchNotificationEventRoundTrip(t *testing.T) {
+	event := NotificationEvent{
+		PID: 9001, Type: 30, Param1: 11, Param2: 22,
+		Text: "event", Param3: 33,
+	}
+	writer := NewWriter()
+	if err := EncodeStructure(writer, &event); err != nil {
+		t.Fatal(err)
+	}
+	data, err := writer.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := NewReader(data)
+	var decoded NotificationEvent
+	if err := DecodeStructure(reader, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if err := reader.Err(); err != nil || reader.Remaining() != 0 {
+		t.Fatalf("reader ended with err=%v and %d bytes", err, reader.Remaining())
+	}
+	if decoded.PID != event.PID || decoded.Type != event.Type || decoded.Param1 != event.Param1 || decoded.Param2 != event.Param2 || decoded.Text != event.Text || decoded.Param3 != event.Param3 {
+		t.Fatalf("notification round trip mismatch: %#v", decoded)
 	}
 }
 
@@ -337,9 +380,21 @@ func TestKerberosTicketAndSecureConnectRoundTrip(t *testing.T) {
 	}
 }
 
-func TestPRUDPLiteClientServerHealthCall(t *testing.T) {
+func TestPRUDPLiteClientServerRMCCall(t *testing.T) {
 	server := NewPRUDPServer()
-	server.Register(&HealthProtocol{Check: func(context.Context, uint32) bool { return true }})
+	const testProtocolID uint16 = 0x7e
+	server.Handle(uint32(testProtocolID), 1, func(_ context.Context, _ *Session, params []byte) ([]byte, uint32) {
+		if len(params) != 0 {
+			return nil, uint32(ErrCoreInvalidArgument)
+		}
+		writer := NewWriter()
+		writer.Bool(true)
+		response, err := writer.Bytes()
+		if err != nil {
+			return nil, uint32(ErrCoreException)
+		}
+		return response, 0
+	})
 	httpServer := httptest.NewServer(server)
 	defer httpServer.Close()
 
@@ -361,12 +416,12 @@ func TestPRUDPLiteClientServerHealthCall(t *testing.T) {
 	if err := client.Connect(ctx); err != nil {
 		t.Fatalf("PRUDPLite handshake: %v", err)
 	}
-	response, err := client.Call(ctx, ProtocolHealth, MethodPingDaemon, nil)
+	response, err := client.Call(ctx, testProtocolID, 1, nil)
 	if err != nil {
-		t.Fatalf("RMC health call: %v", err)
+		t.Fatalf("RMC call: %v", err)
 	}
-	reader := NewReader(response.Data)
+	reader := NewReader(response.Parameters)
 	if !reader.Bool() || reader.Err() != nil || reader.Remaining() != 0 {
-		t.Fatalf("unexpected health response: %x", response.Data)
+		t.Fatalf("unexpected health response: %x", response.Parameters)
 	}
 }

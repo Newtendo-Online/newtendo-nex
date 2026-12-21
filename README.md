@@ -13,11 +13,19 @@ protocoles de service.
   `Variant`, `AnyDataHolder`, les listes/maps et le registre de données.
 - `packet.go` et `fragment.go` codent les paquets PRUDPLite et la fragmentation.
 - `client.go`, `server.go` et `endpoint.go` gèrent WSS, sessions et ports
-  virtuels avec dispatch par protocole et méthode.
-- `rmc.go` encode les requêtes/réponses RMC.
+  virtuels. Les handlers serveur sont rangés par ID de protocole puis par ID
+  de méthode; les implémentations de protocole s’installent sur un endpoint.
+- `rmc.go` encode les requêtes, réponses et erreurs dans un seul `RMCMessage`.
 - `kerberos.go` couvre la dérivation de clés, RC4/HMAC-MD5 et tickets.
-- `protocols.go` et `protocols_common.go` exposent les IDs communs, Ticket
-  Granting et Health; les méthodes de jeu se branchent comme handlers.
+- `protocols.go` et les fichiers de protocoles exposent les IDs et méthodes
+  NintendoClients retenus pour Switch V1, avec clients RMC dédiés.
+- `ticket_granting.go` contient le protocole Ticket Granting Switch, son
+  client typé, ses handlers serveur et les méthodes d’authentification.
+- `ranking.go`, `nat_traversal.go`, `secure_connection.go` et `notification.go`
+  incluent des structures et appels typés pour les flux Switch communs.
+- `service_clients.go`, `account_management.go`, `data_store.go`,
+  `messaging.go`, `persistent_store.go` et `matchmaking.go`
+  regroupent les autres services communs et leurs méthodes.
 - `errors.go` rassemble les codes NEX connus et leur nom lisible.
 
 ## Codec
@@ -66,7 +74,6 @@ server := nex.NewPRUDPServer()
 auth := nex.NewPRUDPEndPoint(1)
 auth.AccessKey = "cle-access-du-jeu"
 auth.Register(&nex.TicketGrantingProtocol{Provider: accountStore})
-auth.Register(&nex.HealthProtocol{})
 server.BindPRUDPEndPoint(auth)
 
 secure := nex.NewPRUDPEndPoint(2)
@@ -121,18 +128,25 @@ if err != nil {
 response, err := client.Call(
     ctx,
     nex.ProtocolTicketGranting,
-    nex.MethodGetPID,
+    nex.TicketGrantingMethodGetPID,
     encoded,
 )
 ```
 
 ## Portée
 
-La bibliothèque fournit les couches communes nécessaires à un serveur NEX
-Switch V1 et des points d’extension pour les protocoles RMC. Les modules
-NintendoClients qui implémentent des jeux ou des variantes de matchmaking ne
-sont pas des protocoles universels : leurs méthodes et structures doivent être
-portées dans des packages de jeu à partir de leurs schémas.
+Le profil réseau est PRUDPLite Switch : les types de paquets exposés sont SYN,
+CONNECT, DATA, DISCONNECT et PING. `RMCMessage` accepte les IDs de protocoles
+étendus et encode les réponses réussies ou en erreur. Les clients de service
+exposent `Call(ctx, methodID, paramètresEncodés)` pour conserver l’accès aux
+méthodes dont les paramètres changent selon la version NEX ou le jeu. Les
+structures de ces variantes doivent être fournies par le code du jeu via
+`StructureCodec`.
+
+La table des méthodes s’appuie sur les protocoles documentés par NintendoClients
+et les sources Switch locales. Les protocoles NEX génériques sans confirmation
+Switch ne sont pas inclus. Les extensions de jeu (par exemple les classements
+ou matchmaking propres à un titre) ne partagent pas toutes un format unique.
 
 Référence d’organisation et de protocoles :
 [NintendoClients NEX](https://github.com/kinnay/NintendoClients/tree/master/nintendo/nex).

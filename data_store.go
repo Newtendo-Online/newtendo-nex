@@ -1,0 +1,58 @@
+package nex
+
+// Data Store method identifiers (Nintendo protocol 115).
+const (
+	DataStoreMethodPrepareGetObjectV1 uint32 = iota + 1
+	DataStoreMethodPreparePostObjectV1
+	DataStoreMethodCompletePostObjectV1
+	DataStoreMethodDeleteObject
+	DataStoreMethodDeleteObjects
+	DataStoreMethodChangeMetaV1
+	DataStoreMethodChangeMetasV1
+	DataStoreMethodGetMeta
+	DataStoreMethodGetMetas
+	DataStoreMethodPrepareUpdateObject
+	DataStoreMethodCompleteUpdateObject
+	DataStoreMethodSearchObject
+	DataStoreMethodGetNotificationURL
+	DataStoreMethodGetNewArrivedNotificationsV1
+	DataStoreMethodRateObject
+	DataStoreMethodGetRating
+	DataStoreMethodGetRatings
+	DataStoreMethodResetRating
+	DataStoreMethodResetRatings
+	DataStoreMethodGetSpecificMetaV1
+	DataStoreMethodPostMetaBinary
+	DataStoreMethodTouchObject
+	DataStoreMethodGetRatingWithLog
+	DataStoreMethodPreparePostObject
+	DataStoreMethodPrepareGetObject
+	DataStoreMethodCompletePostObject
+	DataStoreMethodGetNewArrivedNotifications
+	DataStoreMethodGetSpecificMeta
+	DataStoreMethodGetPersistenceInfo
+	DataStoreMethodGetPersistenceInfos
+	DataStoreMethodPerpetuateObject
+	DataStoreMethodUnperpetuateObject
+	DataStoreMethodPrepareGetObjectOrMetaBinary
+	DataStoreMethodGetPasswordInfo
+	DataStoreMethodGetPasswordInfos
+	DataStoreMethodGetMetasMultipleParam
+	DataStoreMethodCompletePostObjects
+	DataStoreMethodChangeMeta
+	DataStoreMethodChangeMetas
+	DataStoreMethodRateObjects
+	DataStoreMethodPostMetaBinaryWithDataID
+	DataStoreMethodPostMetaBinariesWithDataID
+	DataStoreMethodRateObjectWithPosting
+	DataStoreMethodRateObjectsWithPosting
+	DataStoreMethodGetObjectInfos
+	DataStoreMethodSearchObjectLight
+)
+
+// DataStoreClient provides access to Nintendo Data Store protocol 115.
+type DataStoreClient struct{ ProtocolClient }
+
+func NewDataStoreClient(invoker RMCInvoker) *DataStoreClient {
+	return &DataStoreClient{ProtocolClient{Invoker: invoker, ProtocolID: ProtocolDataStore}}
+}

@@ -7,36 +7,28 @@ const (
 	ProtocolTicketGranting        uint16 = 10
 	ProtocolSecureConnection      uint16 = 11
 	ProtocolNotifications         uint16 = 14
-	ProtocolHealth                uint16 = 18
 	ProtocolMonitoring            uint16 = 19
-	ProtocolFriends               uint16 = 20
 	ProtocolMatchmaking           uint16 = 21
 	ProtocolMessaging             uint16 = 23
 	ProtocolPersistentStore       uint16 = 24
 	ProtocolAccountManagement     uint16 = 25
-	ProtocolMessageDelivery       uint16 = 27
 	ProtocolMatchmakingExtension  uint16 = 50
 	ProtocolNintendoNotifications uint16 = 100
+	ProtocolNintendoMatchmaking   uint16 = 109
+	ProtocolUtility               uint16 = 110
+	ProtocolRanking               uint16 = 112
+	ProtocolDataStore             uint16 = 115
+	ProtocolDebug                 uint16 = 116
+	ProtocolServiceItem           uint16 = 119
+	ProtocolMatchmakeReferee      uint16 = 120
+	ProtocolSubscriber            uint16 = 121
+	ProtocolRanking2              uint16 = 122
+	ProtocolAAUser                uint16 = 123
+	ProtocolScreening             uint16 = 124
 )
 
-const (
-	MethodPingDaemon uint32 = iota + 1
-	MethodPingDatabase
-	MethodRunSanityCheck
-	MethodFixSanityErrors
-)
-
-// Ticket granting method identifiers used by the Switch authentication service.
-const (
-	MethodValidateAndRequestTicket               uint32 = 1
-	MethodValidateAndRequestTicketWithCustomData uint32 = 2
-	MethodRequestTicket                          uint32 = 3
-	MethodGetPID                                 uint32 = 4
-	MethodGetName                                uint32 = 5
-	MethodValidateAndRequestTicketWithParam      uint32 = 6
-)
-
-// Protocol is a title-aware service that can register its methods on a Server.
+// Protocol is a service implementation that registers its method handlers on
+// an endpoint. ID identifies the protocol namespace used in each RMC message.
 type Protocol interface {
 	ID() uint16
 	RegisterEndpoint(*EndPoint)
