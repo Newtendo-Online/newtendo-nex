@@ -15,7 +15,7 @@ type SecureConnectionProtocol struct {
 
 func (SecureConnectionProtocol) ID() uint16 { return ProtocolSecureConnection }
 
-func (p SecureConnectionProtocol) RegisterEndpoint(e *EndPoint) {
+func (p SecureConnectionProtocol) RegisterEndpoint(e *Endpoint) {
 	for method, handler := range map[uint32]MethodHandler{
 		SecureMethodRegister:   p.register,
 		SecureMethodReplaceURL: p.replace,

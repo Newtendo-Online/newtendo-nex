@@ -20,7 +20,7 @@ func (testTicketProvider) NameForPID(_ context.Context, pid uint64) (string, boo
 }
 
 func TestTicketGrantingProtocolHandlers(t *testing.T) {
-	endpoint := NewEndPoint(1)
+	endpoint := NewEndpoint(1)
 	endpoint.Register(&TicketGrantingProtocol{Provider: testTicketProvider{}})
 
 	parameters, err := encodeMethodParameters(func(writer *Writer) error {

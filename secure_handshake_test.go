@@ -36,7 +36,7 @@ func TestPRUDPLiteSecureConnectWithKerberosTicket(t *testing.T) {
 
 	server := NewPRUDPServer()
 	server.MinorVersion = 3
-	endpoint := NewPRUDPEndPoint(2)
+	endpoint := NewEndpoint(2)
 	endpoint.AccessKey = accessKey
 	baseHandler := SecureConnectHandler(targetKey, len(sessionKey), true, time.Minute)
 	connected := make(chan *Session, 1)
@@ -47,7 +47,7 @@ func TestPRUDPLiteSecureConnectWithKerberosTicket(t *testing.T) {
 		}
 		return response, result
 	}
-	server.BindPRUDPEndPoint(endpoint)
+	server.BindEndpoint(endpoint)
 
 	httpServer := httptest.NewServer(server)
 	defer httpServer.Close()

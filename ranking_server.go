@@ -18,7 +18,7 @@ type RankingProtocol struct {
 
 func (*RankingProtocol) ID() uint16 { return ProtocolRanking }
 
-func (protocol *RankingProtocol) RegisterEndpoint(endpoint *EndPoint) {
+func (protocol *RankingProtocol) RegisterEndpoint(endpoint *Endpoint) {
 	if endpoint == nil {
 		return
 	}

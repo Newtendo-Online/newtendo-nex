@@ -7,7 +7,7 @@ import (
 
 func TestRankingProtocolStoresAndQueriesScoresAndCommonData(t *testing.T) {
 	protocol := &RankingProtocol{}
-	endpoint := NewEndPoint(2)
+	endpoint := NewEndpoint(2)
 	protocol.RegisterEndpoint(endpoint)
 	upload := endpoint.lookup(uint32(ProtocolRanking), RankingMethodUploadScore)
 	for _, entry := range []struct {

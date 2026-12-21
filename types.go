@@ -297,12 +297,8 @@ func (station StationURL) String() string {
 	return result.String()
 }
 
-// EncodeToString is an explicit alias for String when formatting a station for
-// configuration or logs.
-func (station StationURL) EncodeToString() string { return station.String() }
-
-// FromString replaces the station contents after parsing a NEX StationURL.
-func (station *StationURL) FromString(value string) error {
+// SetURL replaces the station contents after parsing a NEX StationURL.
+func (station *StationURL) SetURL(value string) error {
 	parsed, err := ParseStationURL(value)
 	if err != nil {
 		return err
@@ -310,9 +306,6 @@ func (station *StationURL) FromString(value string) error {
 	*station = parsed
 	return nil
 }
-
-// SetURL parses and replaces the StationURL from its wire-format string.
-func (station *StationURL) SetURL(value string) error { return station.FromString(value) }
 
 // URL returns the StationURL in its wire representation.
 func (station StationURL) URL() string { return station.String() }
@@ -376,16 +369,6 @@ func (station *StationURL) SetPort(port uint16) *StationURL {
 	return station.SetInt("port", int64(port))
 }
 
-// SetStream sets the Switch stream parameter.
-func (station *StationURL) SetStream(stream uint8) *StationURL {
-	return station.SetInt("stream", int64(stream))
-}
-
-// SetSID sets the StationURL station ID.
-func (station *StationURL) SetSID(id uint32) *StationURL {
-	return station.SetUint("sid", uint64(id))
-}
-
 // SetScheme changes the station transport scheme.
 func (station *StationURL) SetScheme(scheme string) *StationURL {
 	if station != nil {
@@ -405,6 +388,11 @@ func (station *StationURL) SetStreamType(streamType uint8) *StationURL {
 	return station.SetInt("stream", int64(streamType))
 }
 
+// SetStreamID sets the PRUDP stream ID parameter.
+func (station *StationURL) SetStreamID(streamID uint8) *StationURL {
+	return station.SetInt("sid", int64(streamID))
+}
+
 // SetNodeID sets the Switch node ID.
 func (station *StationURL) SetNodeID(nodeID uint16) *StationURL {
 	return station.SetInt("NodeID", int64(nodeID))
@@ -421,25 +409,13 @@ func (station *StationURL) SetConnectionID(id uint32) *StationURL {
 // ConnectionID returns CID and whether it was present.
 func (station StationURL) ConnectionID() (uint32, bool) { return station.uint32Param("CID") }
 
-// SetCID is a short alias for SetConnectionID.
-func (station *StationURL) SetCID(id uint32) *StationURL { return station.SetConnectionID(id) }
-
-// CID returns the StationURL CID and whether it was present.
-func (station StationURL) CID() (uint32, bool) { return station.ConnectionID() }
-
 // SetProbeRequestID sets PRID.
 func (station *StationURL) SetProbeRequestID(id uint32) *StationURL {
 	return station.SetUint("PRID", uint64(id))
 }
 
-// SetPRID is a short alias for SetProbeRequestID.
-func (station *StationURL) SetPRID(id uint32) *StationURL { return station.SetProbeRequestID(id) }
-
 // ProbeRequestID returns PRID and whether it was present.
 func (station StationURL) ProbeRequestID() (uint32, bool) { return station.uint32Param("PRID") }
-
-// PRID returns the probe request ID and whether it was present.
-func (station StationURL) PRID() (uint32, bool) { return station.ProbeRequestID() }
 
 // SetFastProbeResponse enables or disables fast probe responses.
 func (station *StationURL) SetFastProbeResponse(enabled bool) *StationURL {
@@ -456,14 +432,6 @@ func (station *StationURL) SetNATMapping(mapping NATMappingProperties) *StationU
 	return station.SetUint("natm", uint64(mapping))
 }
 
-// SetNatm stores the numeric natm value.
-func (station *StationURL) SetNatm(value uint32) *StationURL {
-	return station.SetUint("natm", uint64(value))
-}
-
-// Natm returns natm, or zero when absent or malformed.
-func (station StationURL) Natm() uint32 { value, _ := station.uint32Param("natm"); return value }
-
 // NATMapping returns the NAT mapping classification and presence flag.
 func (station StationURL) NATMapping() (NATMappingProperties, bool) {
 	value, ok := station.uint8Param("natm")
@@ -474,14 +442,6 @@ func (station StationURL) NATMapping() (NATMappingProperties, bool) {
 func (station *StationURL) SetNATFiltering(filtering NATFilteringProperties) *StationURL {
 	return station.SetUint("natf", uint64(filtering))
 }
-
-// SetNatf stores the numeric natf value.
-func (station *StationURL) SetNatf(value uint32) *StationURL {
-	return station.SetUint("natf", uint64(value))
-}
-
-// Natf returns natf, or zero when absent or malformed.
-func (station StationURL) Natf() uint32 { value, _ := station.uint32Param("natf"); return value }
 
 // NATFiltering returns the NAT filtering classification and presence flag.
 func (station StationURL) NATFiltering() (NATFilteringProperties, bool) {
@@ -504,14 +464,6 @@ func (station *StationURL) SetUPnPSupport(supported bool) *StationURL {
 	return station.SetBoolParam("upnp", supported)
 }
 
-// SetUpnp stores the numeric upnp support value.
-func (station *StationURL) SetUpnp(value uint32) *StationURL {
-	return station.SetUint("upnp", uint64(value))
-}
-
-// Upnp returns upnp, or zero when absent or malformed.
-func (station StationURL) Upnp() uint32 { value, _ := station.uint32Param("upnp"); return value }
-
 // IsUPnPSupported reports whether UPnP is supported.
 func (station StationURL) IsUPnPSupported() bool { return station.boolParam("upnp") }
 
@@ -519,14 +471,6 @@ func (station StationURL) IsUPnPSupported() bool { return station.boolParam("upn
 func (station *StationURL) SetNATPMPSupport(supported bool) *StationURL {
 	return station.SetBoolParam("pmp", supported)
 }
-
-// SetPmp stores the numeric pmp support value.
-func (station *StationURL) SetPmp(value uint32) *StationURL {
-	return station.SetUint("pmp", uint64(value))
-}
-
-// Pmp returns pmp, or zero when absent or malformed.
-func (station StationURL) Pmp() uint32 { value, _ := station.uint32Param("pmp"); return value }
 
 // IsNATPMPSupported reports whether NAT-PMP is supported.
 func (station StationURL) IsNATPMPSupported() bool { return station.boolParam("pmp") }
@@ -536,14 +480,6 @@ func (station *StationURL) SetPlatformType(platformType uint8) *StationURL {
 	return station.SetInt("Pl", int64(platformType))
 }
 
-// SetPL is an alias for SetPlatformType.
-func (station *StationURL) SetPL(platformType uint32) *StationURL {
-	return station.SetUint("Pl", uint64(platformType))
-}
-
-// PL returns Pl, or zero when absent or malformed.
-func (station StationURL) PL() uint32 { value, _ := station.uint32Param("Pl"); return value }
-
 // PlatformType returns Pl and whether it was present.
 func (station StationURL) PlatformType() (uint8, bool) { return station.uint8Param("Pl") }
 
@@ -552,16 +488,8 @@ func (station *StationURL) SetTransportProtocolType(protocolType uint8) *Station
 	return station.SetInt("Tpt", int64(protocolType))
 }
 
-// SetTPT is an alias for SetTransportProtocolType.
-func (station *StationURL) SetTPT(protocolType uint32) *StationURL {
-	return station.SetUint("Tpt", uint64(protocolType))
-}
-
 // TransportProtocolType returns Tpt and whether it was present.
 func (station StationURL) TransportProtocolType() (uint8, bool) { return station.uint8Param("Tpt") }
-
-// TPT returns Tpt, or zero when absent or malformed.
-func (station StationURL) TPT() uint32 { value, _ := station.uint32Param("Tpt"); return value }
 
 // SetURI sets the Switch Uri field.
 func (station *StationURL) SetURI(uri string) *StationURL { return station.Set("Uri", uri) }
@@ -623,13 +551,10 @@ func (station *StationURL) SetNTRPP(port uint16) *StationURL {
 // NTRPP returns Ntrpp and whether it was present.
 func (station StationURL) NTRPP() (uint16, bool) { return station.uint16Param("Ntrpp") }
 
-// SetPID sets the StationURL principal ID.
-func (station *StationURL) SetPID(pid PID) *StationURL {
+// SetPrincipalID sets the StationURL target principal ID.
+func (station *StationURL) SetPrincipalID(pid PID) *StationURL {
 	return station.SetUint("PID", uint64(pid))
 }
-
-// SetPrincipalID is a descriptive alias for SetPID.
-func (station *StationURL) SetPrincipalID(pid PID) *StationURL { return station.SetPID(pid) }
 
 // PrincipalID returns the target principal identifier and whether it exists.
 func (station StationURL) PrincipalID() (PID, bool) {
@@ -637,19 +562,13 @@ func (station StationURL) PrincipalID() (PID, bool) {
 	return PID(value), ok
 }
 
-// SetRVCID sets the rendezvous connection ID used by Switch game services.
-func (station *StationURL) SetRVCID(id uint32) *StationURL {
+// SetRVConnectionID sets the rendezvous connection ID used by Switch services.
+func (station *StationURL) SetRVConnectionID(id uint32) *StationURL {
 	return station.SetUint("RVCID", uint64(id))
 }
 
-// SetRVConnectionID is a descriptive alias for SetRVCID.
-func (station *StationURL) SetRVConnectionID(id uint32) *StationURL { return station.SetRVCID(id) }
-
 // RVConnectionID returns RVCID and whether it was present.
 func (station StationURL) RVConnectionID() (uint32, bool) { return station.uint32Param("RVCID") }
-
-// RVCID returns the rendezvous connection ID and whether it was present.
-func (station StationURL) RVCID() (uint32, bool) { return station.RVConnectionID() }
 
 // SetType sets the StationURL transport flags.
 func (station *StationURL) SetType(value uint8) *StationURL {
@@ -681,9 +600,6 @@ func (station *StationURL) SetBehindNAT(behind bool) *StationURL {
 	return station.SetType(value)
 }
 
-// SetLocal clears the public-address flag. It leaves the behind-NAT bit intact.
-func (station *StationURL) SetLocal() *StationURL { return station.SetPublic(false) }
-
 // Has reports whether a StationURL parameter is present.
 func (station StationURL) Has(key string) bool {
 	_, ok := station.Params[key]
@@ -713,9 +629,6 @@ func (station StationURL) Port() (uint16, error) {
 	port, err := strconv.ParseUint(value, 10, 16)
 	return uint16(port), err
 }
-
-// SchemeName returns the URL scheme stored by the station.
-func (station StationURL) SchemeName() string { return station.Scheme }
 
 // Address returns the address and port parameters in a StationURL.
 func (station StationURL) Address() (string, uint16, error) {

@@ -10,7 +10,7 @@ func TestUtilityProtocolSettingsAndUniqueID(t *testing.T) {
 		IntegerSettings: map[uint16]int32{9: 90, 2: 20},
 		StringSettings:  map[uint16]string{7: "seven"},
 	}
-	endpoint := NewEndPoint(1)
+	endpoint := NewEndpoint(1)
 	protocol.RegisterEndpoint(endpoint)
 	session := &Session{PID: 0x11223344}
 

@@ -9,7 +9,7 @@ func TestNATTraversalProtocolReportsPropertiesAndProbeRequests(t *testing.T) {
 	var gotPID uint64
 	var mapping, filtering, rtt uint32
 	var probe NATProbeRequest
-	endpoint := NewEndPoint(2)
+	endpoint := NewEndpoint(2)
 	endpoint.OnNATProperties = func(pid uint64, natMap, natFilter, millis uint32) {
 		gotPID, mapping, filtering, rtt = pid, natMap, natFilter, millis
 	}

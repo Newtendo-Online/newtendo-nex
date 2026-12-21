@@ -5,28 +5,24 @@ les types NEX communs restent dans `types.go`. L’organisation suit les briques
 du protocole : codecs et settings, PRUDPLite, enveloppe RMC, Kerberos et
 protocoles de service.
 
-## Modules
+## Organisation des packages
 
-- `settings.go` définit les paramètres de wire-format et le profil Switch V1.
-- `stream.go` fournit les flux little-endian, buffers, strings, PID et résultats.
-- `types.go` contient `StationURL`, `DateTime`, `Structure`, `ResultRange`,
-  `Variant`, `AnyDataHolder`, les listes/maps et le registre de données.
-- `packet.go` et `fragment.go` codent les paquets PRUDPLite et la fragmentation.
-- `client.go`, `server.go` et `endpoint.go` gèrent WSS, sessions et ports
-  virtuels. Les handlers serveur sont rangés par ID de protocole puis par ID
-  de méthode; les implémentations de protocole s’installent sur un endpoint.
-- `rmc.go` encode les requêtes, réponses et erreurs dans un seul `RMCMessage`.
-- `kerberos.go` couvre la dérivation de clés, RC4/HMAC-MD5 et tickets.
-- `protocols.go` et les fichiers de protocoles exposent les IDs et méthodes
-  NintendoClients retenus pour Switch V1, avec clients RMC dédiés.
-- `ticket_granting.go` contient le protocole Ticket Granting Switch, son
-  client typé, ses handlers serveur et les méthodes d’authentification.
-- `ranking.go`, `nat_traversal.go`, `secure_connection.go` et `notification.go`
-  incluent des structures et appels typés pour les flux Switch communs.
-- `service_clients.go`, `account_management.go`, `data_store.go`,
-  `messaging.go`, `persistent_store.go` et `matchmaking.go`
-  regroupent les autres services communs et leurs méthodes.
-- `errors.go` rassemble les codes NEX connus et leur nom lisible.
+Tout le code public reste dans le package racine `nex`. Les protocoles sont
+séparés par fichiers à la racine (`ticket_granting.go`, `ranking.go`,
+`matchmaking.go`, `nat_traversal.go`, `secure_connection.go`, etc.), comme les
+modules de protocoles de NintendoClients, sans sous-packages. Les clients de
+protocole exposent des méthodes Go typées; les paramètres binaires restent
+dans les codecs internes au protocole.
+
+```go
+client, err := nex.DialSwitch(ctx, "wss://serveur.example/nex", accessKey)
+if err != nil {
+    return err
+}
+defer client.Close()
+
+pid, err := client.TicketGranting.GetPID(ctx, "joueur")
+```
 
 ## Codec
 
@@ -72,11 +68,12 @@ jeu.
 station := nex.NewStationURL("prudp").
     SetAddress("192.0.2.10").
     SetPort(60000).
-    SetStream(3).
+    SetStreamType(3).
+    SetStreamID(9).
     SetNodeID(42).
-    SetPID(1234).
-    SetRVCID(5678).
-    SetPRID(9).
+    SetPrincipalID(1234).
+    SetRVConnectionID(5678).
+    SetProbeRequestID(9).
     SetFastProbeResponse(true).
     SetPublic(true).
     SetBehindNAT(true)
@@ -86,7 +83,7 @@ fmt.Println(station.String())
 
 `Set` et les setters typés peuvent être chaînés ou placés sur des lignes
 séparées. `ParseStationURL` garde une erreur explicite pour les URLs reçues
-depuis l’extérieur; `FromString` permet de remplacer une URL existante.
+depuis l’extérieur; `SetURL` permet de remplacer une URL existante.
 `Public` correspond au bit public du paramètre `type` : il indique que la
 station annonce une adresse publique. Il ne garantit pas à lui seul que cette
 adresse est joignable. Le bit `BehindNAT` est indépendant et peut être présent
@@ -117,7 +114,7 @@ secure.Handle(gameProtocolID, gameMethodID, gameHandler)
 log.Fatal(server.ListenAndServe(":8080"))
 ```
 
-`EndPoint.ProtocolIDs` liste les protocoles installés sur un endpoint.
+`Endpoint.ProtocolIDs` liste les protocoles installés sur un endpoint.
 `nex.KnownProtocols` et `nex.ProtocolName` donnent les noms des IDs communs;
 les IDs propres à un jeu restent valides et peuvent être enregistrés avec
 `Handle(protocolID, methodID, handler)`.
@@ -138,32 +135,31 @@ et méthodes propres au jeu.
 ## Client
 
 ```go
-config := nex.SwitchV1ClientConfig("wss://serveur.example/nex", accessKey)
-client, err := nex.DialAndConnect(ctx, config)
+client, err := nex.DialSwitch(ctx, "wss://serveur.example/nex", accessKey)
 if err != nil {
     return err
 }
 defer client.Close()
 
-pid, err := client.TicketGranting().GetPID(ctx, "joueur")
+pid, err := client.TicketGranting.GetPID(ctx, "joueur")
 if err != nil {
     return err
 }
 log.Printf("joueur PID: %d", pid)
 ```
 
-La configuration par défaut cible le port d’authentification 1. Pour le port
-sécurisé 2, modifie `config.DestinationPort` avant `DialAndConnect`. `Dial` et
-`Connect` restent disponibles séparément si tu veux contrôler le handshake.
-Pour un protocole sans client typé, `client.Protocol(protocolID).Call(...)`
-permet d’envoyer les paramètres NEX encodés directement.
+`DialSwitch` cible le port d’authentification 1. Pour le port sécurisé 2,
+utilise `DialSwitchPort(ctx, url, accessKey, 2)`. Les services sont regroupés
+sur `SwitchClient` avec leurs méthodes typées (`TicketGranting`, `Ranking`,
+`Matchmaking`, etc.). `client.Transport` garde l’accès bas niveau si tu dois
+contrôler le handshake ou appeler un protocole non fourni.
 
 Les clients de protocole exposent `CallTyped` et `NotifyTyped` pour encoder les
 paramètres et décoder strictement les réponses. Les extensions de jeu peuvent
 conserver leurs propres structures tout en réutilisant le transport commun.
 
 ```go
-tournaments, err := nex.NewTournamentClient(client).Search(ctx)
+tournaments, err := client.Tournament.Search(ctx)
 if err != nil {
     return err
 }

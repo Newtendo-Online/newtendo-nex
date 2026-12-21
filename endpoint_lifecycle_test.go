@@ -7,7 +7,7 @@ import (
 )
 
 func TestEndpointTracksSessionsAndNotifiesLifecycle(t *testing.T) {
-	endpoint := NewEndPoint(2)
+	endpoint := NewEndpoint(2)
 	connected := 0
 	disconnected := 0
 	endpoint.OnConnect = func(*Session) { connected++ }
@@ -66,7 +66,7 @@ func pendingIDs(pending map[uint16]*pendingPacket) []uint16 {
 }
 
 func TestEndpointDispatchesRegisteredPacketAndRMCObserver(t *testing.T) {
-	endpoint := NewEndPoint(2)
+	endpoint := NewEndpoint(2)
 	session := &Session{endpoint: endpoint}
 	packetSeen := false
 	endpoint.RegisterPacketHandler(TypePiaKeepalive, func(got *Session, packet Packet) error {

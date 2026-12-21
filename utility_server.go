@@ -55,7 +55,7 @@ func (protocol *UtilityProtocol) SetStringSetting(key uint16, value string) {
 
 func (*UtilityProtocol) ID() uint16 { return ProtocolUtility }
 
-func (protocol *UtilityProtocol) RegisterEndpoint(endpoint *EndPoint) {
+func (protocol *UtilityProtocol) RegisterEndpoint(endpoint *Endpoint) {
 	if endpoint == nil {
 		return
 	}

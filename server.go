@@ -44,7 +44,7 @@ type Server struct {
 
 	mu        sync.RWMutex
 	handlers  map[uint32]map[uint32]MethodHandler
-	endpoints map[byte]*EndPoint
+	endpoints map[byte]*Endpoint
 }
 
 // NewServer constructs a Switch PRUDPLite server with conservative packet
@@ -61,7 +61,7 @@ func NewServer() *Server {
 		ReliableRetryInterval: 2 * time.Second,
 		MaxReliableRetries:    3,
 		handlers:              make(map[uint32]map[uint32]MethodHandler),
-		endpoints:             map[byte]*EndPoint{1: NewEndPoint(1)},
+		endpoints:             map[byte]*Endpoint{1: NewEndpoint(1)},
 	}
 	server.initWebSocketUpgrader()
 	return server
@@ -110,37 +110,40 @@ func (s *Server) Handle(protocol, method uint32, handler MethodHandler) {
 }
 
 // Endpoint returns the endpoint bound to a PRUDPLite destination port.
-func (s *Server) Endpoint(port byte) *EndPoint {
+func (s *Server) Endpoint(port byte) *Endpoint {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.endpoints[port]
 }
 
-// BindEndPoint binds an endpoint to its PRUDPLite virtual destination port.
-func (s *Server) BindEndPoint(endpoint *EndPoint) {
+// BindEndpoint binds an endpoint to its PRUDPLite virtual destination port.
+func (s *Server) BindEndpoint(endpoint *Endpoint) {
 	if endpoint == nil {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.endpoints == nil {
-		s.endpoints = make(map[byte]*EndPoint)
+		s.endpoints = make(map[byte]*Endpoint)
 	}
 	s.endpoints[endpoint.StreamID] = endpoint
 }
 
 // AddEndpoint creates, configures, registers and binds one endpoint.
-func (s *Server) AddEndpoint(streamID byte, accessKey string, protocols ...Protocol) *EndPoint {
+func (s *Server) AddEndpoint(streamID byte, accessKey string, protocols ...Protocol) *Endpoint {
 	if s == nil {
 		return nil
 	}
 	endpoint := NewSwitchV1Endpoint(streamID, accessKey, protocols...)
-	s.BindEndPoint(endpoint)
+	s.BindEndpoint(endpoint)
 	return endpoint
 }
 
+// BindEndPoint is kept for compatibility; prefer BindEndpoint.
+func (s *Server) BindEndPoint(endpoint *Endpoint) { s.BindEndpoint(endpoint) }
+
 // BindPRUDPEndPoint is the long form retained for nex-go-style call sites.
-func (s *Server) BindPRUDPEndPoint(endpoint *EndPoint) { s.BindEndPoint(endpoint) }
+func (s *Server) BindPRUDPEndPoint(endpoint *Endpoint) { s.BindEndpoint(endpoint) }
 
 // Register installs a protocol implementation on the default authentication
 // endpoint (port 1).
@@ -150,8 +153,8 @@ func (s *Server) Register(protocol Protocol) {
 	}
 	endpoint := s.Endpoint(1)
 	if endpoint == nil {
-		endpoint = NewEndPoint(1)
-		s.BindEndPoint(endpoint)
+		endpoint = NewEndpoint(1)
+		s.BindEndpoint(endpoint)
 	}
 	endpoint.Register(protocol)
 }
@@ -164,8 +167,8 @@ func (s *Server) RegisterProtocols(protocols ...Protocol) {
 	}
 	endpoint := s.Endpoint(1)
 	if endpoint == nil {
-		endpoint = NewEndPoint(1)
-		s.BindEndPoint(endpoint)
+		endpoint = NewEndpoint(1)
+		s.BindEndpoint(endpoint)
 	}
 	endpoint.RegisterProtocols(protocols...)
 }
@@ -227,7 +230,7 @@ type Session struct {
 	stationMu    sync.RWMutex
 	stations     []StationURL
 	server       *Server
-	endpoint     *EndPoint
+	endpoint     *Endpoint
 	ws           *websocket.Conn
 	socket       *gws.Conn
 	remoteAddr   string

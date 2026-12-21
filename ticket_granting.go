@@ -33,7 +33,7 @@ type TicketGrantingProtocol struct {
 func (protocol *TicketGrantingProtocol) ID() uint16 { return ProtocolTicketGranting }
 
 // RegisterEndpoint installs Switch Ticket Granting handlers on endpoint.
-func (protocol *TicketGrantingProtocol) RegisterEndpoint(endpoint *EndPoint) {
+func (protocol *TicketGrantingProtocol) RegisterEndpoint(endpoint *Endpoint) {
 	if endpoint == nil {
 		return
 	}

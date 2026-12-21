@@ -280,13 +280,13 @@ func TestStationURLFluentBuilder(t *testing.T) {
 	station := NewStationURL("prudp").
 		SetAddress("192.0.2.10").
 		SetPort(60000).
-		SetStream(3).
-		SetSID(9).
-		SetRVCID(1234).
-		SetPID(5678).
+		SetStreamType(3).
+		SetStreamID(9).
+		SetRVConnectionID(1234).
+		SetPrincipalID(5678).
 		SetNodeID(42).
-		SetCID(77).
-		SetPRID(88).
+		SetConnectionID(77).
+		SetProbeRequestID(88).
 		SetFastProbeResponse(true).
 		SetNATMapping(NATMappingEndpointIndependent).
 		SetNATFiltering(NATFilteringPortDependent).
@@ -319,13 +319,13 @@ func TestStationURLFluentBuilder(t *testing.T) {
 	if pid, ok := station.PrincipalID(); !ok || pid != PID(5678) {
 		t.Fatalf("StationURL PID = %d, present=%t", pid, ok)
 	}
-	if cid, ok := station.CID(); !ok || cid != 77 {
+	if cid, ok := station.ConnectionID(); !ok || cid != 77 {
 		t.Fatalf("StationURL CID = %d, present=%t", cid, ok)
 	}
-	if rvcid, ok := station.RVCID(); !ok || rvcid != 1234 {
+	if rvcid, ok := station.RVConnectionID(); !ok || rvcid != 1234 {
 		t.Fatalf("StationURL RVCID = %d, present=%t", rvcid, ok)
 	}
-	if prid, ok := station.PRID(); !ok || prid != 88 {
+	if prid, ok := station.ProbeRequestID(); !ok || prid != 88 {
 		t.Fatalf("StationURL PRID = %d, present=%t", prid, ok)
 	}
 	if !station.IsFastProbeResponseEnabled() || !station.IsProbeRequestInitiationEnabled() || !station.IsUPnPSupported() || !station.IsNATPMPSupported() || !station.IsRelayServerEnabled() {
@@ -334,7 +334,7 @@ func TestStationURLFluentBuilder(t *testing.T) {
 	if got, ok := station.GetCustom("game"); !ok || got != "mk8dx" {
 		t.Fatalf("StationURL custom field = %q, present=%t", got, ok)
 	}
-	parsed, err := ParseStationURL(station.EncodeToString())
+	parsed, err := ParseStationURL(station.URL())
 	if err != nil {
 		t.Fatal(err)
 	}

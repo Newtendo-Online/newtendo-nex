@@ -7,9 +7,9 @@ import (
 	"sync/atomic"
 )
 
-// EndPoint represents a NEX virtual server port, typically 1 for authentication
+// Endpoint represents a NEX virtual server port, typically 1 for authentication
 // or 2 for the secure game connection.
-type EndPoint struct {
+type Endpoint struct {
 	StreamID        byte
 	AccessKey       string
 	ConnectHandler  func(context.Context, *Session, []byte) ([]byte, uint32)
@@ -33,9 +33,12 @@ type EndPoint struct {
 // SessionPacketHandler handles one registered non-RMC PRUDPLite packet type.
 type SessionPacketHandler func(*Session, Packet) error
 
-// NewEndPoint creates a protocol endpoint bound to one PRUDPLite virtual port.
-func NewEndPoint(streamID byte) *EndPoint {
-	return &EndPoint{
+// EndPoint is the older spelling of Endpoint.
+type EndPoint = Endpoint
+
+// NewEndpoint creates a protocol endpoint bound to one PRUDPLite virtual port.
+func NewEndpoint(streamID byte) *Endpoint {
+	return &Endpoint{
 		StreamID:       streamID,
 		handlers:       make(map[uint32]map[uint32]MethodHandler),
 		protocols:      make(map[uint32]Protocol),
@@ -44,22 +47,22 @@ func NewEndPoint(streamID byte) *EndPoint {
 	}
 }
 
-// NewEndpoint is the idiomatic spelling of NewEndPoint.
-func NewEndpoint(streamID byte) *EndPoint { return NewEndPoint(streamID) }
+// NewEndPoint is kept for compatibility; prefer NewEndpoint.
+func NewEndPoint(streamID byte) *Endpoint { return NewEndpoint(streamID) }
 
 // NewSwitchV1Endpoint creates an endpoint and installs its protocols.
-func NewSwitchV1Endpoint(streamID byte, accessKey string, protocols ...Protocol) *EndPoint {
-	endpoint := NewEndPoint(streamID)
+func NewSwitchV1Endpoint(streamID byte, accessKey string, protocols ...Protocol) *Endpoint {
+	endpoint := NewEndpoint(streamID)
 	endpoint.AccessKey = accessKey
 	endpoint.RegisterProtocols(protocols...)
 	return endpoint
 }
 
 // NewPRUDPEndPoint is the NEX-style constructor name for NewEndPoint.
-func NewPRUDPEndPoint(streamID byte) *EndPoint { return NewEndPoint(streamID) }
+func NewPRUDPEndPoint(streamID byte) *Endpoint { return NewEndpoint(streamID) }
 
 // Handle registers an RMC method on this endpoint.
-func (endpoint *EndPoint) Handle(protocol, method uint32, handler MethodHandler) {
+func (endpoint *Endpoint) Handle(protocol, method uint32, handler MethodHandler) {
 	if endpoint == nil || handler == nil {
 		return
 	}
@@ -77,7 +80,7 @@ func (endpoint *EndPoint) Handle(protocol, method uint32, handler MethodHandler)
 }
 
 // Register installs a protocol implementation on this endpoint.
-func (endpoint *EndPoint) Register(protocol Protocol) {
+func (endpoint *Endpoint) Register(protocol Protocol) {
 	if endpoint == nil || protocol == nil {
 		return
 	}
@@ -97,7 +100,7 @@ func (endpoint *EndPoint) Register(protocol Protocol) {
 // RegisterProtocols installs several protocol implementations on this endpoint.
 // A protocol ID is its namespace; registering the same ID again replaces the
 // implementation and all handlers previously installed in that namespace.
-func (endpoint *EndPoint) RegisterProtocols(protocols ...Protocol) {
+func (endpoint *Endpoint) RegisterProtocols(protocols ...Protocol) {
 	for _, protocol := range protocols {
 		endpoint.Register(protocol)
 	}
@@ -105,7 +108,7 @@ func (endpoint *EndPoint) RegisterProtocols(protocols ...Protocol) {
 
 // SetFallbackHandler installs a handler for methods whose protocol/method pair
 // has no explicit registration. Pass nil to restore the NotImplemented reply.
-func (endpoint *EndPoint) SetFallbackHandler(handler MethodHandler) {
+func (endpoint *Endpoint) SetFallbackHandler(handler MethodHandler) {
 	if endpoint == nil {
 		return
 	}
@@ -115,7 +118,7 @@ func (endpoint *EndPoint) SetFallbackHandler(handler MethodHandler) {
 }
 
 // Protocol returns the implementation registered for id, if any.
-func (endpoint *EndPoint) Protocol(id uint16) Protocol {
+func (endpoint *Endpoint) Protocol(id uint16) Protocol {
 	if endpoint == nil {
 		return nil
 	}
@@ -125,7 +128,7 @@ func (endpoint *EndPoint) Protocol(id uint16) Protocol {
 }
 
 // ProtocolIDs returns the registered IDs in ascending order.
-func (endpoint *EndPoint) ProtocolIDs() []uint16 {
+func (endpoint *Endpoint) ProtocolIDs() []uint16 {
 	if endpoint == nil {
 		return nil
 	}
@@ -143,7 +146,7 @@ func (endpoint *EndPoint) ProtocolIDs() []uint16 {
 
 // RegisterPacketHandler installs a handler for a non-RMC packet on this port.
 // It is useful for title-specific Pia extensions that require an acknowledgement.
-func (endpoint *EndPoint) RegisterPacketHandler(packetType PacketType, handler SessionPacketHandler) {
+func (endpoint *Endpoint) RegisterPacketHandler(packetType PacketType, handler SessionPacketHandler) {
 	if endpoint == nil {
 		return
 	}
@@ -159,7 +162,7 @@ func (endpoint *EndPoint) RegisterPacketHandler(packetType PacketType, handler S
 	endpoint.packetHandlers[packetType] = handler
 }
 
-func (endpoint *EndPoint) packetHandler(packetType PacketType) SessionPacketHandler {
+func (endpoint *Endpoint) packetHandler(packetType PacketType) SessionPacketHandler {
 	if endpoint == nil {
 		return nil
 	}
@@ -168,7 +171,7 @@ func (endpoint *EndPoint) packetHandler(packetType PacketType) SessionPacketHand
 	return endpoint.packetHandlers[packetType]
 }
 
-func (endpoint *EndPoint) registerSession(session *Session) {
+func (endpoint *Endpoint) registerSession(session *Session) {
 	if endpoint == nil || session == nil {
 		return
 	}
@@ -185,7 +188,7 @@ func (endpoint *EndPoint) registerSession(session *Session) {
 	}
 }
 
-func (endpoint *EndPoint) unregisterSession(session *Session) {
+func (endpoint *Endpoint) unregisterSession(session *Session) {
 	if endpoint == nil || session == nil || session.SessionID == 0 {
 		return
 	}
@@ -201,7 +204,7 @@ func (endpoint *EndPoint) unregisterSession(session *Session) {
 }
 
 // Session returns a live session by its endpoint-local ID.
-func (endpoint *EndPoint) Session(id uint32) *Session {
+func (endpoint *Endpoint) Session(id uint32) *Session {
 	if endpoint == nil {
 		return nil
 	}
@@ -211,7 +214,7 @@ func (endpoint *EndPoint) Session(id uint32) *Session {
 }
 
 // Sessions returns a snapshot of live sessions ordered by endpoint-local ID.
-func (endpoint *EndPoint) Sessions() []*Session {
+func (endpoint *Endpoint) Sessions() []*Session {
 	if endpoint == nil {
 		return nil
 	}
@@ -226,7 +229,7 @@ func (endpoint *EndPoint) Sessions() []*Session {
 }
 
 // SessionForPID returns the newest live session for pid, if one is connected.
-func (endpoint *EndPoint) SessionForPID(pid uint64) *Session {
+func (endpoint *Endpoint) SessionForPID(pid uint64) *Session {
 	var newest *Session
 	for _, session := range endpoint.Sessions() {
 		if session.PID == pid && (newest == nil || session.SessionID > newest.SessionID) {
@@ -236,13 +239,13 @@ func (endpoint *EndPoint) SessionForPID(pid uint64) *Session {
 	return newest
 }
 
-func (endpoint *EndPoint) notifyRMC(session *Session, message RMCMessage) {
+func (endpoint *Endpoint) notifyRMC(session *Session, message RMCMessage) {
 	if endpoint != nil && endpoint.OnRMC != nil {
 		endpoint.OnRMC(session, message)
 	}
 }
 
-func (endpoint *EndPoint) lookup(protocol, method uint32) MethodHandler {
+func (endpoint *Endpoint) lookup(protocol, method uint32) MethodHandler {
 	endpoint.mu.RLock()
 	defer endpoint.mu.RUnlock()
 	if handler := endpoint.handlers[protocol][method]; handler != nil {

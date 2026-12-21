@@ -19,7 +19,7 @@ type NATTraversalProtocol struct {
 
 func (*NATTraversalProtocol) ID() uint16 { return ProtocolNATTraversal }
 
-func (protocol *NATTraversalProtocol) RegisterEndpoint(endpoint *EndPoint) {
+func (protocol *NATTraversalProtocol) RegisterEndpoint(endpoint *Endpoint) {
 	if endpoint == nil {
 		return
 	}

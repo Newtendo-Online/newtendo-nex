@@ -31,13 +31,14 @@ func TestConvenienceClientAndEndpointHelpers(t *testing.T) {
 	}
 
 	transport := &Client{}
-	if got := transport.TicketGranting().ProtocolID; got != ProtocolTicketGranting {
+	services := NewSwitchClient(transport)
+	if got := services.TicketGranting.ProtocolID; got != ProtocolTicketGranting {
 		t.Fatalf("TicketGranting protocol = %d", got)
 	}
-	if got := transport.NATTraversal().ProtocolID; got != ProtocolNATTraversal {
+	if got := services.NATTraversal.ProtocolID; got != ProtocolNATTraversal {
 		t.Fatalf("NATTraversal protocol = %d", got)
 	}
-	if got := transport.Ranking().ProtocolID; got != ProtocolRanking {
+	if got := services.Ranking.ProtocolID; got != ProtocolRanking {
 		t.Fatalf("Ranking protocol = %d", got)
 	}
 
@@ -48,6 +49,35 @@ func TestConvenienceClientAndEndpointHelpers(t *testing.T) {
 	}
 	if endpoint.Protocol(ProtocolUtility) == nil {
 		t.Fatal("AddEndpoint did not register the utility protocol")
+	}
+}
+
+func TestSwitchClientGroupsTypedProtocolClients(t *testing.T) {
+	client := NewSwitchClient(&Client{})
+	if client == nil || client.Transport == nil {
+		t.Fatal("NewSwitchClient did not retain the transport")
+	}
+	protocols := []struct {
+		name string
+		got  uint16
+		want uint16
+	}{
+		{"ticket granting", client.TicketGranting.ProtocolID, ProtocolTicketGranting},
+		{"secure connection", client.SecureConnection.ProtocolID, ProtocolSecureConnection},
+		{"NAT traversal", client.NATTraversal.ProtocolID, ProtocolNATTraversal},
+		{"matchmaking", client.Matchmaking.ProtocolID, ProtocolMatchmaking},
+		{"ranking", client.Ranking.ProtocolID, ProtocolRanking},
+		{"utility", client.Utility.ProtocolID, ProtocolUtility},
+		{"data store", client.DataStore.ProtocolID, ProtocolDataStore},
+		{"messaging", client.Messaging.ProtocolID, ProtocolMessaging},
+		{"persistent store", client.PersistentStore.ProtocolID, ProtocolPersistentStore},
+		{"account management", client.AccountManagement.ProtocolID, ProtocolAccountManagement},
+		{"tournament", client.Tournament.ProtocolID, ProtocolMatchmakingExtension},
+	}
+	for _, protocol := range protocols {
+		if protocol.got != protocol.want {
+			t.Errorf("%s protocol ID = %d, want %d", protocol.name, protocol.got, protocol.want)
+		}
 	}
 }
 

@@ -13,8 +13,8 @@ import (
 )
 
 const (
-	MagicLite           = byte(0x80)
-	LiteHeaderSize      = 12
+	MagicLite      = byte(0x80)
+	LiteHeaderSize = 12
 )
 
 // PacketType is a packet type used by Switch PRUDPLite/Pia.

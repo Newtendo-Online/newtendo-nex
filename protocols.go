@@ -31,5 +31,5 @@ const (
 // an endpoint. ID identifies the protocol namespace used in each RMC message.
 type Protocol interface {
 	ID() uint16
-	RegisterEndpoint(*EndPoint)
+	RegisterEndpoint(*Endpoint)
 }

@@ -13,14 +13,14 @@ type registryTestProtocol struct {
 
 func (protocol registryTestProtocol) ID() uint16 { return protocol.id }
 
-func (protocol registryTestProtocol) RegisterEndpoint(endpoint *EndPoint) {
+func (protocol registryTestProtocol) RegisterEndpoint(endpoint *Endpoint) {
 	for method, handler := range protocol.methods {
 		endpoint.Handle(uint32(protocol.id), method, handler)
 	}
 }
 
 func TestEndpointProtocolRegistrationAndReplacement(t *testing.T) {
-	endpoint := NewEndPoint(1)
+	endpoint := NewEndpoint(1)
 	firstHandler := func(context.Context, *Session, []byte) ([]byte, uint32) {
 		return []byte("old"), 0
 	}

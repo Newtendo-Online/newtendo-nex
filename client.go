@@ -203,29 +203,6 @@ func (c *Client) Protocol(protocolID uint16) ProtocolClient {
 	return NewProtocolClient(c, protocolID)
 }
 
-// TicketGranting returns a typed Ticket Granting client for this connection.
-func (c *Client) TicketGranting() *TicketGrantingClient { return NewTicketGrantingClient(c) }
-
-// SecureConnection returns a typed Secure Connection client for this connection.
-func (c *Client) SecureConnection() *SecureConnectionClient {
-	return NewSecureConnectionClient(c)
-}
-
-// NATTraversal returns a typed NAT Traversal client for this connection.
-func (c *Client) NATTraversal() *NATTraversalClient { return NewNATTraversalClient(c) }
-
-// Matchmaking returns a typed Matchmaking client for this connection.
-func (c *Client) Matchmaking() *MatchmakingClient { return NewMatchmakingClient(c) }
-
-// Ranking returns a typed Ranking client for this connection.
-func (c *Client) Ranking() *RankingClient { return NewRankingClient(c) }
-
-// Utility returns a Utility client for this connection.
-func (c *Client) Utility() *UtilityClient { return NewUtilityClient(c) }
-
-// Tournament returns the Mario Kart 8 tournament client for this connection.
-func (c *Client) Tournament() *TournamentClient { return NewTournamentClient(c) }
-
 // SendRMC sends an RMC request without waiting for a method response. It is
 // intended for NEX methods marked no-response by their protocol definition.
 func (c *Client) SendRMC(ctx context.Context, protocol uint16, method uint32, params []byte) error {
