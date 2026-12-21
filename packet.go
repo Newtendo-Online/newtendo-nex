@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	MagicLite      byte = 0x80
+	MagicLite           = byte(0x80)
 	LiteHeaderSize      = 12
 )
 

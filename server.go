@@ -382,7 +382,7 @@ func (s *Session) handleConnect(packet Packet) error {
 		var result uint32
 		response, result = connectHandler(s.ctx, s, packet.Payload)
 		if result != 0 {
-			return fmt.Errorf("nex: CONNECT handler rejected peer: %s", NEXError(result))
+			return fmt.Errorf("nex: CONNECT handler rejected peer: %v", NEXError(result))
 		}
 	}
 	if err := s.sendPacket(Packet{

@@ -92,11 +92,14 @@ var errorNames = map[NEXError]string{
 }
 
 // Error formats an NEX result code with its known symbolic name.
-func (code NEXError) Error() string {
-	if name, ok := errorNames[code]; ok {
-		return fmt.Sprintf("%s (0x%08x)", name, uint32(code))
+func (code *NEXError) Error() string {
+	if code == nil {
+		return "NEX error <nil>"
 	}
-	return fmt.Sprintf("NEX error 0x%08x", uint32(code))
+	if name, ok := errorNames[*code]; ok {
+		return fmt.Sprintf("%s (0x%08x)", name, uint32(*code))
+	}
+	return fmt.Sprintf("NEX error 0x%08x", uint32(*code))
 }
 
 // IsError reports whether the high bit marks this result as an error.
