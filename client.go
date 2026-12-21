@@ -25,6 +25,19 @@ type ClientConfig struct {
 	Dialer                      *websocket.Dialer
 }
 
+// SwitchV1ClientConfig returns the usual Switch authentication endpoint
+// settings. Set DestinationPort to 2 when dialing a secure game endpoint.
+func SwitchV1ClientConfig(url, accessKey string) ClientConfig {
+	return ClientConfig{
+		URL:                url,
+		SourcePort:         3,
+		DestinationPort:    1,
+		AccessKey:          accessKey,
+		MinorVersion:       3,
+		MaxFragmentPayload: 1300,
+	}
+}
+
 // Client owns one WSS connection and its PRUDPLite sequence state.
 type Client struct {
 	conn            *websocket.Conn
@@ -73,6 +86,20 @@ func Dial(ctx context.Context, cfg ClientConfig) (*Client, error) {
 		return nil, err
 	}
 	return &Client{conn: conn, cfg: cfg}, nil
+}
+
+// DialAndConnect opens a PRUDPLite WebSocket and completes the Switch
+// handshake. If the handshake fails, the socket is closed before returning.
+func DialAndConnect(ctx context.Context, cfg ClientConfig) (*Client, error) {
+	client, err := Dial(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if err := client.Connect(ctx); err != nil {
+		_ = client.Close()
+		return nil, err
+	}
+	return client, nil
 }
 
 // Connect performs the PRUDPLite SYN/CONNECT exchange and verifies that the
@@ -170,6 +197,34 @@ func (c *Client) Call(ctx context.Context, protocol uint16, method uint32, param
 		return response, nil
 	}
 }
+
+// Protocol returns a raw client bound to a protocol ID.
+func (c *Client) Protocol(protocolID uint16) ProtocolClient {
+	return NewProtocolClient(c, protocolID)
+}
+
+// TicketGranting returns a typed Ticket Granting client for this connection.
+func (c *Client) TicketGranting() *TicketGrantingClient { return NewTicketGrantingClient(c) }
+
+// SecureConnection returns a typed Secure Connection client for this connection.
+func (c *Client) SecureConnection() *SecureConnectionClient {
+	return NewSecureConnectionClient(c)
+}
+
+// NATTraversal returns a typed NAT Traversal client for this connection.
+func (c *Client) NATTraversal() *NATTraversalClient { return NewNATTraversalClient(c) }
+
+// Matchmaking returns a typed Matchmaking client for this connection.
+func (c *Client) Matchmaking() *MatchmakingClient { return NewMatchmakingClient(c) }
+
+// Ranking returns a typed Ranking client for this connection.
+func (c *Client) Ranking() *RankingClient { return NewRankingClient(c) }
+
+// Utility returns a Utility client for this connection.
+func (c *Client) Utility() *UtilityClient { return NewUtilityClient(c) }
+
+// Tournament returns the Mario Kart 8 tournament client for this connection.
+func (c *Client) Tournament() *TournamentClient { return NewTournamentClient(c) }
 
 // SendRMC sends an RMC request without waiting for a method response. It is
 // intended for NEX methods marked no-response by their protocol definition.

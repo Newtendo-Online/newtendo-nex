@@ -276,6 +276,76 @@ func TestNEXStreamsAndStationURL(t *testing.T) {
 	}
 }
 
+func TestStationURLFluentBuilder(t *testing.T) {
+	station := NewStationURL("prudp").
+		SetAddress("192.0.2.10").
+		SetPort(60000).
+		SetStream(3).
+		SetSID(9).
+		SetRVCID(1234).
+		SetPID(5678).
+		SetNodeID(42).
+		SetCID(77).
+		SetPRID(88).
+		SetFastProbeResponse(true).
+		SetNATMapping(NATMappingEndpointIndependent).
+		SetNATFiltering(NATFilteringPortDependent).
+		SetProbeRequestInitiation(true).
+		SetUPnPSupport(true).
+		SetNATPMPSupport(true).
+		SetUseRelayServer(true).
+		SetRelayServerAddress("192.0.2.20").
+		SetRelayServerPort(60001).
+		SetRelayAddress("192.0.2.21").
+		SetRelayPort(60002).
+		SetPlatformType(1).
+		SetTransportProtocolType(2).
+		SetNTRPA("192.168.1.20").
+		SetNTRPP(5000).
+		SetURI("switch-test").
+		SetCustom("game", "mk8dx").
+		SetPublic(true).
+		SetBehindNAT(true)
+
+	if station.AddressValue() != "192.0.2.10" || !station.IsPublic() || !station.IsBehindNAT() {
+		t.Fatalf("builder produced unexpected StationURL: %s", station)
+	}
+	if port, err := station.Port(); err != nil || port != 60000 {
+		t.Fatalf("StationURL port = %d, err=%v", port, err)
+	}
+	if nodeID, ok := station.NodeID(); !ok || nodeID != 42 {
+		t.Fatalf("StationURL NodeID = %d, present=%t", nodeID, ok)
+	}
+	if pid, ok := station.PrincipalID(); !ok || pid != PID(5678) {
+		t.Fatalf("StationURL PID = %d, present=%t", pid, ok)
+	}
+	if cid, ok := station.CID(); !ok || cid != 77 {
+		t.Fatalf("StationURL CID = %d, present=%t", cid, ok)
+	}
+	if rvcid, ok := station.RVCID(); !ok || rvcid != 1234 {
+		t.Fatalf("StationURL RVCID = %d, present=%t", rvcid, ok)
+	}
+	if prid, ok := station.PRID(); !ok || prid != 88 {
+		t.Fatalf("StationURL PRID = %d, present=%t", prid, ok)
+	}
+	if !station.IsFastProbeResponseEnabled() || !station.IsProbeRequestInitiationEnabled() || !station.IsUPnPSupported() || !station.IsNATPMPSupported() || !station.IsRelayServerEnabled() {
+		t.Fatal("StationURL boolean capabilities were not set")
+	}
+	if got, ok := station.GetCustom("game"); !ok || got != "mk8dx" {
+		t.Fatalf("StationURL custom field = %q, present=%t", got, ok)
+	}
+	parsed, err := ParseStationURL(station.EncodeToString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.String() != station.String() {
+		t.Fatalf("StationURL round trip got %q want %q", parsed, station)
+	}
+	if !parsed.Equals(*station) {
+		t.Fatal("StationURL round trip changed its fields")
+	}
+}
+
 func TestRMCMessageRequestAndResponseRoundTrip(t *testing.T) {
 	request := NewRMCRequest(0x123, 0x4567, 0x09ab, []byte{1, 2, 3, 4})
 	encodedRequest, err := request.MarshalBinary()
@@ -409,28 +479,20 @@ func TestPRUDPLiteClientServerRMCCall(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	url := "ws" + strings.TrimPrefix(httpServer.URL, "http")
-	client, err := Dial(ctx, ClientConfig{
-		URL:                url,
-		SourcePort:         3,
-		DestinationPort:    1,
-		MinorVersion:       3,
-		MaxFragmentPayload: 256,
-	})
+	config := SwitchV1ClientConfig(url, "")
+	config.MaxFragmentPayload = 256
+	client, err := DialAndConnect(ctx, config)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("PRUDPLite connect: %v", err)
 	}
 	defer client.Close()
-
-	if err := client.Connect(ctx); err != nil {
-		t.Fatalf("PRUDPLite handshake: %v", err)
-	}
 	response, err := client.Call(ctx, testProtocolID, 1, nil)
 	if err != nil {
 		t.Fatalf("RMC call: %v", err)
 	}
 	reader := NewReader(response.Parameters)
 	if !reader.Bool() || reader.Err() != nil || reader.Remaining() != 0 {
-		t.Fatalf("unexpected health response: %x", response.Parameters)
+		t.Fatalf("unexpected test response: %x", response.Parameters)
 	}
 	if err := client.Send(ctx, Packet{Type: TypePiaKeepalive, Flags: FlagNeedACK, PacketID: 0x2345}); err != nil {
 		t.Fatalf("send Pia keepalive: %v", err)

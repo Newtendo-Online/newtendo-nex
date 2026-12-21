@@ -44,6 +44,17 @@ func NewEndPoint(streamID byte) *EndPoint {
 	}
 }
 
+// NewEndpoint is the idiomatic spelling of NewEndPoint.
+func NewEndpoint(streamID byte) *EndPoint { return NewEndPoint(streamID) }
+
+// NewSwitchV1Endpoint creates an endpoint and installs its protocols.
+func NewSwitchV1Endpoint(streamID byte, accessKey string, protocols ...Protocol) *EndPoint {
+	endpoint := NewEndPoint(streamID)
+	endpoint.AccessKey = accessKey
+	endpoint.RegisterProtocols(protocols...)
+	return endpoint
+}
+
 // NewPRUDPEndPoint is the NEX-style constructor name for NewEndPoint.
 func NewPRUDPEndPoint(streamID byte) *EndPoint { return NewEndPoint(streamID) }
 

@@ -66,30 +66,53 @@ Les structures de titre implémentent `StructureCodec` avec `MaxVersion`,
 l’enveloppe versionnée; la structure interne reste définie par le protocole du
 jeu.
 
+## Construire une StationURL
+
+```go
+station := nex.NewStationURL("prudp").
+    SetAddress("192.0.2.10").
+    SetPort(60000).
+    SetStream(3).
+    SetNodeID(42).
+    SetPID(1234).
+    SetRVCID(5678).
+    SetPRID(9).
+    SetFastProbeResponse(true).
+    SetPublic(true).
+    SetBehindNAT(true)
+
+fmt.Println(station.String())
+```
+
+`Set` et les setters typés peuvent être chaînés ou placés sur des lignes
+séparées. `ParseStationURL` garde une erreur explicite pour les URLs reçues
+depuis l’extérieur; `FromString` permet de remplacer une URL existante.
+`Public` correspond au bit public du paramètre `type` : il indique que la
+station annonce une adresse publique. Il ne garantit pas à lui seul que cette
+adresse est joignable. Le bit `BehindNAT` est indépendant et peut être présent
+en même temps. Les paramètres propres à un jeu peuvent être ajoutés avec
+`SetCustom`, après le séparateur `#`.
+
 ## Serveur
 
 ```go
-server := nex.NewPRUDPServer()
-
-auth := nex.NewPRUDPEndPoint(1)
-auth.AccessKey = "cle-access-du-jeu"
-auth.Register(&nex.TicketGrantingProtocol{Provider: accountStore})
-auth.Register(&nex.UtilityProtocol{})
-server.BindPRUDPEndPoint(auth)
-
-secure := nex.NewPRUDPEndPoint(2)
-secure.AccessKey = "cle-access-du-jeu"
+server := nex.NewServer()
+auth := server.AddEndpoint(1, accessKey,
+    &nex.TicketGrantingProtocol{Provider: accountStore},
+    &nex.UtilityProtocol{},
+)
+secure := server.AddEndpoint(2, accessKey,
+    &nex.SecureConnectionProtocol{},
+    &nex.NATTraversalProtocol{},
+    &nex.RankingProtocol{},
+)
 secure.ConnectHandler = nex.SecureConnectHandler(
     targetKey,
     16,
     true,
     2*time.Minute,
 )
-secure.Register(nex.SecureConnectionProtocol{})
-secure.Register(&nex.NATTraversalProtocol{})
-secure.Register(&nex.RankingProtocol{})
 secure.Handle(gameProtocolID, gameMethodID, gameHandler)
-server.BindPRUDPEndPoint(secure)
 
 log.Fatal(server.ListenAndServe(":8080"))
 ```
@@ -115,36 +138,25 @@ et méthodes propres au jeu.
 ## Client
 
 ```go
-client, err := nex.Dial(ctx, nex.ClientConfig{
-    URL:               "wss://serveur.example/nex",
-    SourcePort:        3,
-    DestinationPort:   1,
-    AccessKey:         "cle-access-du-jeu",
-    MinorVersion:      3,
-})
+config := nex.SwitchV1ClientConfig("wss://serveur.example/nex", accessKey)
+client, err := nex.DialAndConnect(ctx, config)
 if err != nil {
     return err
 }
 defer client.Close()
 
-if err := client.Connect(ctx); err != nil {
-    return err
-}
-
-params := nex.NewWriter()
-params.String("joueur")
-encoded, err := params.Bytes()
+pid, err := client.TicketGranting().GetPID(ctx, "joueur")
 if err != nil {
     return err
 }
-
-response, err := client.Call(
-    ctx,
-    nex.ProtocolTicketGranting,
-    nex.TicketGrantingMethodGetPID,
-    encoded,
-)
+log.Printf("joueur PID: %d", pid)
 ```
+
+La configuration par défaut cible le port d’authentification 1. Pour le port
+sécurisé 2, modifie `config.DestinationPort` avant `DialAndConnect`. `Dial` et
+`Connect` restent disponibles séparément si tu veux contrôler le handshake.
+Pour un protocole sans client typé, `client.Protocol(protocolID).Call(...)`
+permet d’envoyer les paramètres NEX encodés directement.
 
 Les clients de protocole exposent `CallTyped` et `NotifyTyped` pour encoder les
 paramètres et décoder strictement les réponses. Les extensions de jeu peuvent

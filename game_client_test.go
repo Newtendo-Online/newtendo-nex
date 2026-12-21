@@ -24,6 +24,33 @@ func (invoker *recordingInvoker) SendRMC(context.Context, uint16, uint32, []byte
 	return nil
 }
 
+func TestConvenienceClientAndEndpointHelpers(t *testing.T) {
+	config := SwitchV1ClientConfig("wss://example.test/nex", "game-key")
+	if config.SourcePort != 3 || config.DestinationPort != 1 || config.MinorVersion != 3 || config.AccessKey != "game-key" {
+		t.Fatalf("unexpected default Switch config: %#v", config)
+	}
+
+	transport := &Client{}
+	if got := transport.TicketGranting().ProtocolID; got != ProtocolTicketGranting {
+		t.Fatalf("TicketGranting protocol = %d", got)
+	}
+	if got := transport.NATTraversal().ProtocolID; got != ProtocolNATTraversal {
+		t.Fatalf("NATTraversal protocol = %d", got)
+	}
+	if got := transport.Ranking().ProtocolID; got != ProtocolRanking {
+		t.Fatalf("Ranking protocol = %d", got)
+	}
+
+	server := NewServer()
+	endpoint := server.AddEndpoint(2, "game-key", &UtilityProtocol{})
+	if endpoint == nil || endpoint.AccessKey != "game-key" || server.Endpoint(2) != endpoint {
+		t.Fatal("AddEndpoint did not configure and bind the endpoint")
+	}
+	if endpoint.Protocol(ProtocolUtility) == nil {
+		t.Fatal("AddEndpoint did not register the utility protocol")
+	}
+}
+
 func TestTournamentFindByIDsUsesExpectedWireShape(t *testing.T) {
 	responseWriter := NewWriter()
 	responseWriter.Uint32(1)

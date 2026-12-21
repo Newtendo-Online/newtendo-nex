@@ -129,6 +129,16 @@ func (s *Server) BindEndPoint(endpoint *EndPoint) {
 	s.endpoints[endpoint.StreamID] = endpoint
 }
 
+// AddEndpoint creates, configures, registers and binds one endpoint.
+func (s *Server) AddEndpoint(streamID byte, accessKey string, protocols ...Protocol) *EndPoint {
+	if s == nil {
+		return nil
+	}
+	endpoint := NewSwitchV1Endpoint(streamID, accessKey, protocols...)
+	s.BindEndPoint(endpoint)
+	return endpoint
+}
+
 // BindPRUDPEndPoint is the long form retained for nex-go-style call sites.
 func (s *Server) BindPRUDPEndPoint(endpoint *EndPoint) { s.BindEndPoint(endpoint) }
 
