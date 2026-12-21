@@ -74,6 +74,7 @@ server := nex.NewPRUDPServer()
 auth := nex.NewPRUDPEndPoint(1)
 auth.AccessKey = "cle-access-du-jeu"
 auth.Register(&nex.TicketGrantingProtocol{Provider: accountStore})
+auth.Register(&nex.UtilityProtocol{})
 server.BindPRUDPEndPoint(auth)
 
 secure := nex.NewPRUDPEndPoint(2)
@@ -84,6 +85,8 @@ secure.ConnectHandler = nex.SecureConnectHandler(
     true,
     2*time.Minute,
 )
+secure.Register(&nex.NATTraversalProtocol{})
+secure.Register(&nex.RankingProtocol{})
 secure.Handle(gameProtocolID, gameMethodID, gameHandler)
 server.BindPRUDPEndPoint(secure)
 
@@ -94,6 +97,15 @@ log.Fatal(server.ListenAndServe(":8080"))
 `nex.KnownProtocols` et `nex.ProtocolName` donnent les noms des IDs communs;
 les IDs propres à un jeu restent valides et peuvent être enregistrés avec
 `Handle(protocolID, methodID, handler)`.
+
+Les endpoints exposent le registre des sessions actives (`Sessions`, `Session`,
+`SessionForPID`), des hooks de connexion/RMC/NAT, un fallback de méthode et des
+handlers de paquets personnalisés. `NATTraversalProtocol` décode les rapports
+NAT et remet les demandes de probe à un callback applicatif. `UtilityProtocol`
+répond aux requêtes de paramètres et d’identifiant unique. `RankingProtocol`
+stocke en mémoire les scores et blobs communs et répond aux méthodes de
+classement standard. Les services qui dépendent d’un jeu ou d’un backend
+restent configurés par l’application.
 
 Le serveur HTTP doit être publié derrière TLS pour recevoir les connexions WSS
 de la console. L’application fournit les comptes, clés, politiques de ticket
@@ -155,7 +167,10 @@ tronquées ou incohérentes.
 
 ## Portée
 
-Le profil réseau est PRUDPLite Switch : les types exposés sont SYN, CONNECT,
+Le serveur utilise une pile WebSocket qui accepte le handshake NEX envoyé par
+la console, y compris les clés non standard, tandis que le client conserve
+l’implémentation WebSocket Go standard. Le profil réseau est PRUDPLite Switch :
+les types exposés sont SYN, CONNECT,
 DATA, DISCONNECT, PING et le keepalive Pia type 8. `RMCMessage` accepte les IDs
 de protocoles étendus et encode les réponses réussies ou en erreur. Les clients de service
 exposent `Call(ctx, methodID, paramètresEncodés)` pour conserver l’accès aux
@@ -164,9 +179,9 @@ structures de ces variantes doivent être fournies par le code du jeu via
 `StructureCodec`.
 
 La table des méthodes s’appuie sur les protocoles documentés par NintendoClients
-et les sources Switch locales. Les protocoles NEX génériques sans confirmation
-Switch ne sont pas inclus. Les extensions de jeu (par exemple les classements
-ou matchmaking propres à un titre) ne partagent pas toutes un format unique.
+et les sources Switch locales. Les extensions de jeu (par exemple les classements
+ou matchmaking propres à un titre) ne partagent pas toutes un format unique et
+doivent être enregistrées par le serveur du jeu.
 
 Référence d’organisation et de protocoles :
 [NintendoClients NEX](https://github.com/kinnay/NintendoClients/tree/master/nintendo/nex).
