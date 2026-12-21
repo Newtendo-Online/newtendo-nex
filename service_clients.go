@@ -1,166 +1,162 @@
 package nex
 
-// These service clients preserve NintendoClients' protocol and method IDs.
-// Their Call methods accept encoded NEX parameters because many structures are
-// versioned by the individual NEX revision or game title.
+import "context"
 
 const (
-	RemoteLogMethodLog uint32 = 1
+	NATRequestProbeInitiation      uint32 = 0x01
+	NATInitiateProbe               uint32 = 0x02
+	NATRequestProbeInitiationExt   uint32 = 0x03
+	NATReportTraversalResult       uint32 = 0x04
+	NATReportProperties            uint32 = 0x05
+	NATGetRelaySignatureKey        uint32 = 0x06
+	NATReportTraversalResultDetail uint32 = 0x07
 )
 
-type RemoteLogClient struct{ ProtocolClient }
+const (
+	RankingUploadScore      uint32 = 0x01
+	RankingDeleteScore      uint32 = 0x02
+	RankingDeleteAllScores  uint32 = 0x03
+	RankingUploadCommonData uint32 = 0x04
+	RankingDeleteCommonData uint32 = 0x05
+	RankingGetCommonData    uint32 = 0x06
+)
 
-func NewRemoteLogClient(invoker RMCInvoker) *RemoteLogClient {
-	return &RemoteLogClient{ProtocolClient{Invoker: invoker, ProtocolID: ProtocolRemoteLog}}
+type NATProbeRequest struct {
+	Session *Session
+	Targets []StationURL
+	Local   *StationURL
 }
 
-const (
-	MonitoringMethodPingDaemon uint32 = iota + 1
-	MonitoringMethodGetClusterMembers
-)
-
-type MonitoringClient struct{ ProtocolClient }
-
-func NewMonitoringClient(invoker RMCInvoker) *MonitoringClient {
-	return &MonitoringClient{ProtocolClient{Invoker: invoker, ProtocolID: ProtocolMonitoring}}
+type NATTraversalProtocol struct {
+	OnProbeRequest func(NATProbeRequest)
 }
 
-const (
-	NintendoNotificationMethodProcessEvent uint32 = iota + 1
-	NintendoNotificationMethodProcessEventAlt
-)
+func (*NATTraversalProtocol) ID() uint16 { return ProtocolNATTraversal }
 
-type NintendoNotificationClient struct{ ProtocolClient }
-
-func NewNintendoNotificationClient(invoker RMCInvoker) *NintendoNotificationClient {
-	return &NintendoNotificationClient{ProtocolClient{Invoker: invoker, ProtocolID: ProtocolNintendoNotifications}}
+func (p *NATTraversalProtocol) Register(endpoint *Endpoint) {
+	endpoint.Handle(ProtocolNATTraversal, NATRequestProbeInitiation, p.requestProbe)
+	endpoint.Handle(ProtocolNATTraversal, NATInitiateProbe, p.initiateProbe)
+	endpoint.Handle(ProtocolNATTraversal, NATReportProperties, p.reportProperties)
 }
 
-const (
-	UtilityMethodAcquireUniqueID uint32 = iota + 1
-	UtilityMethodAcquireUniqueIDWithPassword
-	UtilityMethodAssociateUniqueIDWithPID
-	UtilityMethodAssociateUniqueIDsWithPID
-	UtilityMethodGetAssociatedUniqueIDWithPID
-	UtilityMethodGetAssociatedUniqueIDsWithPID
-	UtilityMethodGetIntegerSettings
-	UtilityMethodGetStringSettings
-)
+func (p *NATTraversalProtocol) requestProbe(session *Session, params []byte) ([]byte, uint32) {
+	reader := NewReader(params)
+	count := reader.Uint32()
+	if count > 32 {
+		return nil, uint32(ErrCoreInvalidArgument)
+	}
+	targets := make([]StationURL, 0, count)
+	for i := uint32(0); i < count; i++ {
+		var target StationURL
+		if target.UnmarshalNEX(reader) != nil {
+			return nil, uint32(ErrCoreInvalidArgument)
+		}
+		targets = append(targets, target)
+	}
+	if checkMethodPayload(reader) != nil {
+		return nil, uint32(ErrCoreInvalidArgument)
+	}
+	if p.OnProbeRequest != nil {
+		p.OnProbeRequest(NATProbeRequest{Session: session, Targets: targets})
+	}
+	return nil, 0
+}
+
+func (p *NATTraversalProtocol) initiateProbe(session *Session, params []byte) ([]byte, uint32) {
+	reader := NewReader(params)
+	var target StationURL
+	if target.UnmarshalNEX(reader) != nil || checkMethodPayload(reader) != nil {
+		return nil, uint32(ErrCoreInvalidArgument)
+	}
+	if p.OnProbeRequest != nil {
+		p.OnProbeRequest(NATProbeRequest{Session: session, Targets: []StationURL{target}})
+	}
+	return nil, 0
+}
+
+func (*NATTraversalProtocol) reportProperties(session *Session, params []byte) ([]byte, uint32) {
+	reader := NewReader(params)
+	session.NATMapping = reader.Uint32()
+	session.NATFiltering = reader.Uint32()
+	session.NATRTTMillis = reader.Uint32()
+	if checkMethodPayload(reader) != nil {
+		return nil, uint32(ErrCoreInvalidArgument)
+	}
+	return nil, 0
+}
+
+type NATTraversalClient struct{ ProtocolClient }
+
+func NewNATTraversalClient(invoker RMCInvoker) *NATTraversalClient {
+	return &NATTraversalClient{ProtocolClient: NewProtocolClient(invoker, ProtocolNATTraversal)}
+}
+
+func (c *NATTraversalClient) RequestProbeInitiation(ctx context.Context, targets []StationURL) error {
+	return c.CallTyped(ctx, NATRequestProbeInitiation, encodeStationList(targets), nil)
+}
+
+func (c *NATTraversalClient) InitiateProbe(ctx context.Context, target StationURL) error {
+	return c.CallTyped(ctx, NATInitiateProbe, target.MarshalNEX, nil)
+}
+
+type MatchmakingClient struct{ ProtocolClient }
+
+func NewMatchmakingClient(invoker RMCInvoker) *MatchmakingClient {
+	return &MatchmakingClient{ProtocolClient: NewProtocolClient(invoker, ProtocolMatchmaking)}
+}
+
+// MatchmakingProtocol registers title-owned matchmaking method handlers.
+// Matchmaking method schemas differ between Switch games, so the library does
+// not assign one game's argument layout to every title.
+type MatchmakingProtocol struct {
+	Handlers map[uint32]MethodHandler
+}
+
+func (*MatchmakingProtocol) ID() uint16 { return ProtocolMatchmaking }
+
+func (p *MatchmakingProtocol) Register(endpoint *Endpoint) {
+	registerMethodMap(endpoint, ProtocolMatchmaking, p.Handlers)
+}
+
+type RankingClient struct{ ProtocolClient }
+
+func NewRankingClient(invoker RMCInvoker) *RankingClient {
+	return &RankingClient{ProtocolClient: NewProtocolClient(invoker, ProtocolRanking)}
+}
+
+// RankingProtocol registers title-owned ranking method handlers. A backend
+// can use the shared ranking method IDs below and provide storage policy in
+// each handler.
+type RankingProtocol struct {
+	Handlers map[uint32]MethodHandler
+}
+
+func (*RankingProtocol) ID() uint16 { return ProtocolRanking }
+
+func (p *RankingProtocol) Register(endpoint *Endpoint) {
+	registerMethodMap(endpoint, ProtocolRanking, p.Handlers)
+}
+
+// UtilityProtocol registers utility methods implemented by the application.
+// NEX Utility method availability depends on the Switch service version.
+type UtilityProtocol struct {
+	Handlers map[uint32]MethodHandler
+}
+
+func (*UtilityProtocol) ID() uint16 { return ProtocolUtility }
+
+func (p *UtilityProtocol) Register(endpoint *Endpoint) {
+	registerMethodMap(endpoint, ProtocolUtility, p.Handlers)
+}
+
+func registerMethodMap(endpoint *Endpoint, protocolID uint16, handlers map[uint32]MethodHandler) {
+	for methodID, handler := range handlers {
+		endpoint.Handle(protocolID, methodID, handler)
+	}
+}
 
 type UtilityClient struct{ ProtocolClient }
 
 func NewUtilityClient(invoker RMCInvoker) *UtilityClient {
-	return &UtilityClient{ProtocolClient{Invoker: invoker, ProtocolID: ProtocolUtility}}
-}
-
-const (
-	SubscriberMethodHello uint32 = iota + 1
-	SubscriberMethodPostContent
-	SubscriberMethodGetContent
-	SubscriberMethodFollow
-	SubscriberMethodUnfollowAllAndFollow
-	SubscriberMethodUnfollow
-	SubscriberMethodGetFollowing
-	SubscriberMethodGetFollower
-	SubscriberMethodGetNumberOfFollowers
-	SubscriberMethodGetTimeline
-	SubscriberMethodDeleteContent
-	SubscriberMethodGetContentMulti
-	SubscriberMethodUpdateUserStatus
-	SubscriberMethodGetFriendUserStatuses
-	SubscriberMethodGetUserStatuses
-)
-
-type SubscriberClient struct{ ProtocolClient }
-
-func NewSubscriberClient(invoker RMCInvoker) *SubscriberClient {
-	return &SubscriberClient{ProtocolClient{Invoker: invoker, ProtocolID: ProtocolSubscriber}}
-}
-
-const (
-	ScreeningMethodReportDataStoreContent uint32 = iota + 1
-	ScreeningMethodReportUser
-)
-
-type ScreeningClient struct{ ProtocolClient }
-
-func NewScreeningClient(invoker RMCInvoker) *ScreeningClient {
-	return &ScreeningClient{ProtocolClient{Invoker: invoker, ProtocolID: ProtocolScreening}}
-}
-
-const (
-	DebugMethodEnableAPIRecorder uint32 = iota + 1
-	DebugMethodDisableAPIRecorder
-	DebugMethodIsAPIRecorderEnabled
-	DebugMethodGetAPICalls
-	DebugMethodSetExcludeJoinedMatchmakeSession
-	DebugMethodGetExcludeJoinedMatchmakeSession
-	DebugMethodGetAPICallSummary
-)
-
-type DebugClient struct{ ProtocolClient }
-
-func NewDebugClient(invoker RMCInvoker) *DebugClient {
-	return &DebugClient{ProtocolClient{Invoker: invoker, ProtocolID: ProtocolDebug}}
-}
-
-const (
-	AAUserMethodRegisterApplication uint32 = iota + 1
-	AAUserMethodUnregisterApplication
-	AAUserMethodSetApplicationInfo
-	AAUserMethodGetApplicationInfo
-)
-
-type AAUserClient struct{ ProtocolClient }
-
-func NewAAUserClient(invoker RMCInvoker) *AAUserClient {
-	return &AAUserClient{ProtocolClient{Invoker: invoker, ProtocolID: ProtocolAAUser}}
-}
-
-const (
-	Ranking2MethodPutScore uint32 = iota + 1
-	Ranking2MethodGetCommonData
-	Ranking2MethodPutCommonData
-	Ranking2MethodDeleteCommonData
-	Ranking2MethodGetRanking
-	Ranking2MethodGetRankingByPrincipalID
-	Ranking2MethodGetCategorySetting
-	Ranking2MethodGetRankingChart
-	Ranking2MethodGetRankingCharts
-	Ranking2MethodGetEstimateScoreRank
-)
-
-type Ranking2Client struct{ ProtocolClient }
-
-func NewRanking2Client(invoker RMCInvoker) *Ranking2Client {
-	return &Ranking2Client{ProtocolClient{Invoker: invoker, ProtocolID: ProtocolRanking2}}
-}
-
-const (
-	MatchmakeRefereeMethodStartRound uint32 = iota + 1
-	MatchmakeRefereeMethodGetStartRoundParam
-	MatchmakeRefereeMethodEndRound
-	MatchmakeRefereeMethodEndRoundWithoutReport
-	MatchmakeRefereeMethodGetRoundParticipants
-	MatchmakeRefereeMethodGetNotSummarizedRound
-	MatchmakeRefereeMethodGetRound
-	MatchmakeRefereeMethodGetStatsPrimary
-	MatchmakeRefereeMethodGetStatsPrimaries
-	MatchmakeRefereeMethodGetStatsAll
-	MatchmakeRefereeMethodCreateStats
-	MatchmakeRefereeMethodGetOrCreateStats
-	MatchmakeRefereeMethodResetStats
-)
-
-type MatchmakeRefereeClient struct{ ProtocolClient }
-
-func NewMatchmakeRefereeClient(invoker RMCInvoker) *MatchmakeRefereeClient {
-	return &MatchmakeRefereeClient{ProtocolClient{Invoker: invoker, ProtocolID: ProtocolMatchmakeReferee}}
-}
-
-// ServiceItemClient forwards title/version-specific Service Item calls.
-type ServiceItemClient struct{ ProtocolClient }
-
-func NewServiceItemClient(invoker RMCInvoker) *ServiceItemClient {
-	return &ServiceItemClient{ProtocolClient{Invoker: invoker, ProtocolID: ProtocolServiceItem}}
+	return &UtilityClient{ProtocolClient: NewProtocolClient(invoker, ProtocolUtility)}
 }

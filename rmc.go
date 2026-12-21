@@ -6,185 +6,205 @@ import (
 	"fmt"
 )
 
-// RMCError represents an unsuccessful RMC response.
-type RMCError struct{ Code uint32 }
+const (
+	RMCModeRequest = iota
+	RMCModeResponse
+)
 
-func (failure RMCError) Error() string {
-	return fmt.Sprintf("nex: RMC error 0x%08x", failure.Code)
-}
-
-// RMCMessage is either a packed RMC request or response. IsRequest selects
-// the wire form. A successful response carries Parameters; an error response
-// carries ErrorCode and CallID.
+// RMCMessage stores one NEX remote-method request, successful response, or
+// error response. Result is -1 for requests and successful responses.
 type RMCMessage struct {
-	IsRequest  bool
-	IsSuccess  bool
-	ProtocolID uint16
-	CallID     uint32
-	MethodID   uint32
-	ErrorCode  uint32
-	Parameters []byte
+	Settings Settings
+	Mode     int
+	Protocol uint16
+	Method   uint32
+	CallID   uint32
+	Result   int64
+	Body     []byte
 }
 
-// NewRMCRequest constructs a packed RMC method request.
-func NewRMCRequest(protocolID uint16, callID, methodID uint32, parameters []byte) RMCMessage {
-	return RMCMessage{
-		IsRequest:  true,
-		ProtocolID: protocolID,
-		CallID:     callID,
-		MethodID:   methodID,
-		Parameters: append([]byte(nil), parameters...),
+// NewRMCMessage returns an empty request using the supplied NEX settings.
+func NewRMCMessage(settings Settings) (RMCMessage, error) {
+	if err := settings.Validate(); err != nil {
+		return RMCMessage{}, err
 	}
+	return RMCMessage{Settings: settings, Mode: RMCModeRequest, Result: -1}, nil
 }
 
-// NewRMCSuccess constructs a successful packed RMC response.
-func NewRMCSuccess(protocolID uint16, callID, methodID uint32, parameters []byte) RMCMessage {
-	return RMCMessage{
-		IsSuccess:  true,
-		ProtocolID: protocolID,
-		CallID:     callID,
-		MethodID:   methodID,
-		Parameters: append([]byte(nil), parameters...),
+// PrepareRMCMessage creates a message with all common header fields set.
+func PrepareRMCMessage(settings Settings, mode int, protocol uint16, method, callID uint32, body []byte) (RMCMessage, error) {
+	message, err := NewRMCMessage(settings)
+	if err != nil {
+		return RMCMessage{}, err
 	}
+	if mode != RMCModeRequest && mode != RMCModeResponse {
+		return RMCMessage{}, fmt.Errorf("nex: invalid RMC mode %d", mode)
+	}
+	message.Mode = mode
+	message.Protocol = protocol
+	message.Method = method
+	message.CallID = callID
+	message.Body = append([]byte(nil), body...)
+	return message, nil
 }
 
-// NewRMCError constructs a failed packed RMC response.
-func NewRMCError(protocolID uint16, callID, errorCode uint32) RMCMessage {
-	return RMCMessage{ProtocolID: protocolID, CallID: callID, ErrorCode: errorCode}
+func NewRMCRequest(settings Settings, protocol uint16, method, callID uint32, body []byte) (RMCMessage, error) {
+	return PrepareRMCMessage(settings, RMCModeRequest, protocol, method, callID, body)
 }
 
-// Copy returns an independent copy of the message and its parameter bytes.
-func (message RMCMessage) Copy() RMCMessage {
-	message.Parameters = append([]byte(nil), message.Parameters...)
-	return message
+func NewRMCResponse(settings Settings, protocol uint16, method, callID uint32, body []byte) (RMCMessage, error) {
+	return PrepareRMCMessage(settings, RMCModeResponse, protocol, method, callID, body)
 }
 
-// MarshalBinary encodes a packed request or response using the NEX RMC format.
-func (message RMCMessage) MarshalBinary() ([]byte, error) {
-	if !message.IsRequest && !message.IsSuccess && len(message.Parameters) != 0 {
-		return nil, errors.New("nex: failed RMC response cannot contain parameters")
+func NewRMCError(settings Settings, protocol uint16, method, callID uint32, code uint32) (RMCMessage, error) {
+	message, err := PrepareRMCMessage(settings, RMCModeResponse, protocol, method, callID, nil)
+	if err != nil {
+		return RMCMessage{}, err
 	}
-	if !message.IsRequest && message.IsSuccess && message.MethodID > 0x7fff {
-		return nil, errors.New("nex: successful RMC method ID exceeds 15 bits")
+	message.Result = int64(code)
+	return message, nil
+}
+
+// Encode serializes the message using the NEX RMC wire format.
+func (message RMCMessage) Encode() ([]byte, error) {
+	if err := message.Settings.Validate(); err != nil {
+		return nil, err
+	}
+	if message.Mode != RMCModeRequest && message.Mode != RMCModeResponse {
+		return nil, fmt.Errorf("nex: invalid RMC mode %d", message.Mode)
+	}
+	if message.Mode == RMCModeResponse && message.Result != -1 && uint64(message.Result)&0x80000000 == 0 {
+		return nil, errors.New("nex: RMC error result must have its high bit set")
+	}
+	if message.Mode == RMCModeResponse && message.Result == -1 && message.Method > 0x7fff {
+		return nil, errors.New("nex: response method ID exceeds RMC range")
 	}
 
-	protocolHeaderSize := 1
-	if message.ProtocolID >= 0x7f {
-		protocolHeaderSize = 3
+	protocolSize := 1
+	if message.Protocol >= 0x7f {
+		protocolSize = 3
 	}
-	bodySize := protocolHeaderSize
-	if message.IsRequest {
-		bodySize += 8 + len(message.Parameters)
-	} else if message.IsSuccess {
-		bodySize += 1 + 8 + len(message.Parameters)
-	} else {
-		bodySize += 1 + 8
+	bodySize := protocolSize + 1 + 8
+	if message.Mode == RMCModeRequest {
+		bodySize--
+		bodySize += len(message.Body)
+	} else if message.Result == -1 {
+		bodySize += len(message.Body)
 	}
 
 	data := make([]byte, 4+bodySize)
 	binary.LittleEndian.PutUint32(data[:4], uint32(bodySize))
-	if message.ProtocolID < 0x7f {
-		data[4] = byte(message.ProtocolID)
-		if message.IsRequest {
-			data[4] |= 0x80
-		}
-	} else {
-		if message.IsRequest {
-			data[4] = 0xff
-		} else {
-			data[4] = 0x7f
-		}
-		binary.LittleEndian.PutUint16(data[5:7], message.ProtocolID)
+	offset := 4
+	protocolByte := byte(message.Protocol)
+	if message.Protocol >= 0x7f {
+		protocolByte = 0x7f
+	}
+	if message.Mode == RMCModeRequest {
+		protocolByte |= 0x80
+	}
+	data[offset] = protocolByte
+	offset++
+	if message.Protocol >= 0x7f {
+		binary.LittleEndian.PutUint16(data[offset:offset+2], message.Protocol)
+		offset += 2
 	}
 
-	offset := 4 + protocolHeaderSize
-	if message.IsRequest {
-		binary.LittleEndian.PutUint32(data[offset:], message.CallID)
-		binary.LittleEndian.PutUint32(data[offset+4:], message.MethodID)
-		copy(data[offset+8:], message.Parameters)
+	if message.Mode == RMCModeRequest {
+		binary.LittleEndian.PutUint32(data[offset:offset+4], message.CallID)
+		binary.LittleEndian.PutUint32(data[offset+4:offset+8], message.Method)
+		copy(data[offset+8:], message.Body)
 		return data, nil
 	}
 
-	if message.IsSuccess {
-		data[offset] = 1
-		binary.LittleEndian.PutUint32(data[offset+1:], message.CallID)
-		binary.LittleEndian.PutUint32(data[offset+5:], message.MethodID|0x8000)
-		copy(data[offset+9:], message.Parameters)
+	if message.Result != -1 {
+		data[offset] = 0
+		binary.LittleEndian.PutUint32(data[offset+1:offset+5], uint32(message.Result))
+		binary.LittleEndian.PutUint32(data[offset+5:offset+9], message.CallID)
 		return data, nil
 	}
 
-	data[offset] = 0
-	binary.LittleEndian.PutUint32(data[offset+1:], message.ErrorCode)
-	binary.LittleEndian.PutUint32(data[offset+5:], message.CallID)
+	data[offset] = 1
+	binary.LittleEndian.PutUint32(data[offset+1:offset+5], message.CallID)
+	binary.LittleEndian.PutUint32(data[offset+5:offset+9], message.Method|0x8000)
+	copy(data[offset+9:], message.Body)
 	return data, nil
 }
 
-// FromBytes decodes one complete packed RMC message into message.
-func (message *RMCMessage) FromBytes(data []byte) error {
-	decoded, err := ParseRMCMessage(data)
+func (message RMCMessage) MarshalBinary() ([]byte, error) {
+	return message.Encode()
+}
+
+// Decode parses data into the receiver, replacing its previous contents.
+func (message *RMCMessage) Decode(data []byte) error {
+	settings := message.Settings
+	parsed, err := ParseRMCMessage(settings, data)
 	if err != nil {
 		return err
 	}
-	*message = decoded
+	*message = parsed
 	return nil
 }
 
-// ParseRMCMessage decodes one complete packed request or response.
-func ParseRMCMessage(data []byte) (RMCMessage, error) {
-	var message RMCMessage
+// ParseRMCMessage parses one complete RMC message with the provided settings.
+func ParseRMCMessage(settings Settings, data []byte) (RMCMessage, error) {
+	message, err := NewRMCMessage(settings)
+	if err != nil {
+		return RMCMessage{}, err
+	}
 	if len(data) < 6 || uint64(binary.LittleEndian.Uint32(data[:4]))+4 != uint64(len(data)) {
-		return message, errors.New("nex: invalid RMC message size")
+		return RMCMessage{}, errors.New("nex: invalid RMC message length")
 	}
 
 	protocolByte := data[4]
-	message.IsRequest = protocolByte&0x80 != 0
-	message.ProtocolID = uint16(protocolByte & 0x7f)
+	message.Mode = RMCModeResponse
+	if protocolByte&0x80 != 0 {
+		message.Mode = RMCModeRequest
+	}
+	message.Protocol = uint16(protocolByte & 0x7f)
 	offset := 5
-	if message.ProtocolID == 0x7f {
+	if message.Protocol == 0x7f {
 		if len(data) < 7 {
-			return RMCMessage{}, errors.New("nex: short extended RMC protocol ID")
+			return RMCMessage{}, errors.New("nex: incomplete extended protocol ID")
 		}
-		message.ProtocolID = binary.LittleEndian.Uint16(data[5:7])
-		offset = 7
+		message.Protocol = binary.LittleEndian.Uint16(data[offset : offset+2])
+		offset += 2
 	}
 
-	if message.IsRequest {
+	if message.Mode == RMCModeRequest {
 		if len(data) < offset+8 {
-			return RMCMessage{}, errors.New("nex: short RMC request")
+			return RMCMessage{}, errors.New("nex: incomplete RMC request")
 		}
-		message.CallID = binary.LittleEndian.Uint32(data[offset:])
-		message.MethodID = binary.LittleEndian.Uint32(data[offset+4:])
-		message.Parameters = append([]byte(nil), data[offset+8:]...)
+		message.CallID = binary.LittleEndian.Uint32(data[offset : offset+4])
+		message.Method = binary.LittleEndian.Uint32(data[offset+4 : offset+8])
+		message.Body = append([]byte(nil), data[offset+8:]...)
 		return message, nil
 	}
 
 	if offset >= len(data) {
-		return RMCMessage{}, errors.New("nex: short RMC response")
+		return RMCMessage{}, errors.New("nex: incomplete RMC response")
 	}
 	status := data[offset]
 	offset++
 	switch status {
 	case 0:
 		if len(data) != offset+8 {
-			return RMCMessage{}, errors.New("nex: invalid RMC error response size")
+			return RMCMessage{}, errors.New("nex: invalid RMC error response")
 		}
-		message.ErrorCode = binary.LittleEndian.Uint32(data[offset:])
-		message.CallID = binary.LittleEndian.Uint32(data[offset+4:])
-		return message, nil
+		message.Result = int64(binary.LittleEndian.Uint32(data[offset : offset+4]))
+		message.CallID = binary.LittleEndian.Uint32(data[offset+4 : offset+8])
 	case 1:
 		if len(data) < offset+8 {
-			return RMCMessage{}, errors.New("nex: short RMC success response")
+			return RMCMessage{}, errors.New("nex: incomplete RMC success response")
 		}
-		message.IsSuccess = true
-		message.CallID = binary.LittleEndian.Uint32(data[offset:])
-		encodedMethod := binary.LittleEndian.Uint32(data[offset+4:])
-		if encodedMethod&0x8000 == 0 {
-			return RMCMessage{}, fmt.Errorf("nex: RMC response method marker is missing")
+		message.CallID = binary.LittleEndian.Uint32(data[offset : offset+4])
+		method := binary.LittleEndian.Uint32(data[offset+4 : offset+8])
+		if method&0x8000 == 0 {
+			return RMCMessage{}, errors.New("nex: missing RMC response method marker")
 		}
-		message.MethodID = encodedMethod &^ 0x8000
-		message.Parameters = append([]byte(nil), data[offset+8:]...)
-		return message, nil
+		message.Method = method &^ 0x8000
+		message.Body = append([]byte(nil), data[offset+8:]...)
 	default:
 		return RMCMessage{}, fmt.Errorf("nex: invalid RMC response status %d", status)
 	}
+	return message, nil
 }

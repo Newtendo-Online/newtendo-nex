@@ -12,11 +12,16 @@ import (
 	"time"
 )
 
-// DeriveSwitchKey returns MD5(MD5(password) || littleEndian(PID)). Token-based
+// DeriveKey returns MD5(MD5(password) || littleEndian(PID)). Token-based
 // Switch login may receive its source key from a different authentication flow.
-func DeriveSwitchKey(password string, pid uint64) []byte {
+func DeriveKey(password string, pid uint64) []byte {
 	key, _ := DeriveKeyNew([]byte(password), pid, 1, 1)
 	return key
+}
+
+// DeriveKeyForSettings applies the key derivation selected by a NEX profile.
+func DeriveKeyForSettings(settings Settings, password []byte, pid uint64) ([]byte, error) {
+	return settings.DeriveKey(password, pid)
 }
 
 // DeriveKeyOld applies the legacy repeated-MD5 NEX key derivation profile.
@@ -195,6 +200,14 @@ func ParseClientTicket(data, sourceKey []byte, keySize int) (ClientTicket, error
 	return ticket, nil
 }
 
+// ParseClientTicketWithSettings parses a ticket using the configured key size.
+func ParseClientTicketWithSettings(settings Settings, data, sourceKey []byte) (ClientTicket, error) {
+	if err := settings.Validate(); err != nil {
+		return ClientTicket{}, err
+	}
+	return ParseClientTicket(data, sourceKey, int(settings.KeySize))
+}
+
 // MakeInternalTicket creates the newer Switch inner-ticket format. It wraps
 // encrypted ticket data with a random Buffer key as used by current servers.
 func MakeInternalTicket(targetKey []byte, ticket ServerTicket) ([]byte, error) {
@@ -260,6 +273,15 @@ func OpenInternalTicket(data, targetKey []byte, keySize int, newFormat bool) (Se
 	return ParseServerTicket(plaintext, keySize)
 }
 
+// OpenInternalTicketWithSettings selects ticket layout and key size from the
+// configured NEX profile.
+func OpenInternalTicketWithSettings(settings Settings, data, targetKey []byte) (ServerTicket, error) {
+	if err := settings.Validate(); err != nil {
+		return ServerTicket{}, err
+	}
+	return OpenInternalTicket(data, targetKey, int(settings.KeySize), settings.TicketVersion == 1)
+}
+
 // IssueTicket builds both halves of a Switch ticket using the newer internal
 // format. Callers still decide account policy and which target key to use.
 func IssueTicket(sourceKey, targetKey []byte, sourcePID, targetPID uint64, sessionKey []byte, issued DateTime, attributes string) ([]byte, error) {
@@ -270,6 +292,40 @@ func IssueTicket(sourceKey, targetKey []byte, sourcePID, targetPID uint64, sessi
 	}
 	outer := ClientTicket{SessionKey: sessionKey, TargetPID: targetPID, Internal: internal, Attributes: attributes}
 	return outer.MarshalBinary(sourceKey)
+}
+
+// IssueTicketWithSettings generates a session key and builds both ticket
+// halves according to the profile's key size and ticket version.
+func IssueTicketWithSettings(settings Settings, sourceKey, targetKey []byte, sourcePID, targetPID uint64, issued DateTime, attributes string) ([]byte, []byte, error) {
+	if err := settings.Validate(); err != nil {
+		return nil, nil, err
+	}
+	sessionKey := make([]byte, int(settings.KeySize))
+	if _, err := rand.Read(sessionKey); err != nil {
+		return nil, nil, err
+	}
+	inner := ServerTicket{Issued: issued, SourcePID: sourcePID, SessionKey: sessionKey}
+	var internal []byte
+	var err error
+	if settings.TicketVersion == 1 {
+		internal, err = MakeInternalTicket(targetKey, inner)
+	} else {
+		internal, err = MakeLegacyInternalTicket(targetKey, inner)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	outer := ClientTicket{
+		SessionKey: sessionKey,
+		TargetPID:  targetPID,
+		Internal:   internal,
+		Attributes: attributes,
+	}
+	clientTicket, err := outer.MarshalBinary(sourceKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	return clientTicket, sessionKey, nil
 }
 
 // BuildSecureConnectPayload creates the pair of NEX Buffers used by secure
@@ -335,21 +391,31 @@ func SecureConnectHandler(targetKey []byte, keySize int, newFormat bool, maxAge 
 		if err != nil || !ticket.Fresh(time.Now().UTC(), maxAge) {
 			return nil, uint32(ErrRVNotAuthenticated)
 		}
-		session.PID = ticket.SourcePID
+		session.PID = PID(ticket.SourcePID)
 		session.ConnectionID = connectionID
 
 		checkWriter := NewWriter()
 		checkWriter.Uint32(responseCheck + 1)
 		checkData, err := checkWriter.Bytes()
 		if err != nil {
-			return nil, uint32(ErrCoreException)
+			return nil, uint32(ErrCoreInitialization)
 		}
 		responseWriter := NewWriter()
 		responseWriter.Buffer(checkData)
 		response, err := responseWriter.Bytes()
 		if err != nil {
-			return nil, uint32(ErrCoreException)
+			return nil, uint32(ErrCoreInitialization)
 		}
 		return response, 0
 	}
+}
+
+// SecureConnectHandlerWithSettings configures ticket validation from Settings.
+func SecureConnectHandlerWithSettings(targetKey []byte, settings Settings, maxAge time.Duration) func(context.Context, *Session, []byte) ([]byte, uint32) {
+	if err := settings.Validate(); err != nil {
+		return func(context.Context, *Session, []byte) ([]byte, uint32) {
+			return nil, uint32(ErrCoreInvalidArgument)
+		}
+	}
+	return SecureConnectHandler(targetKey, int(settings.KeySize), settings.TicketVersion == 1, maxAge)
 }

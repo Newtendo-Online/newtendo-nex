@@ -3,339 +3,200 @@ package nex
 import (
 	"context"
 	"crypto/hmac"
-	"crypto/md5"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/lxzan/gws"
 )
 
-// MethodHandler handles one RMC method. Return method result bytes and zero on
-// success, or an NEX result code on failure. Parameters remain service-defined.
-type MethodHandler func(context.Context, *Session, []byte) ([]byte, uint32)
-
-// Server accepts PRUDPLite WebSocket connections and dispatches RMC methods.
-// Deploy it behind TLS so clients use WSS.
-type Server struct {
-	// Upgrader is retained for source compatibility. NEX server connections use
-	// the permissive WebSocket transport configured by WebSocketAuthorize.
-	Upgrader              websocket.Upgrader
-	AccessKey             string
-	MinorVersion          byte
-	MaxFragmentPayload    int
-	MaxMessageSize        int64
-	FragmentPacing        time.Duration
-	ReliableRetryInterval time.Duration
-	MaxReliableRetries    int
-	Logger                *log.Logger
-	ConnectHandler        func(context.Context, *Session, []byte) ([]byte, uint32)
-	CustomHTTPHandler     http.Handler
-	WebSocketAuthorize    func(*http.Request) bool
-	wsUpgrader            *gws.Upgrader
-	wsUpgraderOnce        sync.Once
-	wsSessions            sync.Map // *gws.Conn -> *Session
-
-	mu        sync.RWMutex
-	handlers  map[uint32]map[uint32]MethodHandler
-	endpoints map[byte]*Endpoint
+type ServerConfig struct {
+	Settings         Settings
+	AccessKey        string
+	MinorVersion     byte
+	MaxPacketPayload int
+	CheckOrigin      func(*http.Request) bool
 }
 
-// NewServer constructs a Switch PRUDPLite server with conservative packet
-// limits and NEX-compatible WebSocket handshake handling.
-func NewServer() *Server {
-	server := &Server{
-		Upgrader: websocket.Upgrader{
-			ReadBufferSize:  4096,
-			WriteBufferSize: 4096,
-		},
-		MaxFragmentPayload:    1300,
-		MaxMessageSize:        4 << 20,
-		FragmentPacing:        15 * time.Millisecond,
-		ReliableRetryInterval: 2 * time.Second,
-		MaxReliableRetries:    3,
-		handlers:              make(map[uint32]map[uint32]MethodHandler),
-		endpoints:             map[byte]*Endpoint{1: NewEndpoint(1)},
+// PRUDPServer serves Switch PRUDPLite sessions over WebSocket.
+type PRUDPServer struct {
+	Settings         Settings
+	AccessKey        string
+	MinorVersion     byte
+	MaxPacketPayload int
+	Logger           *log.Logger
+	CheckOrigin      func(*http.Request) bool
+
+	mu        sync.RWMutex
+	endpoints map[byte]*Endpoint
+	nextID    atomic.Uint32
+	upgrader  websocket.Upgrader
+}
+
+type Server = PRUDPServer
+
+func NewPRUDPServer() *PRUDPServer {
+	return NewServer(ServerConfig{Settings: DefaultSettings(), MinorVersion: 3})
+}
+
+func NewServer(config ...ServerConfig) *PRUDPServer {
+	cfg := ServerConfig{Settings: DefaultSettings(), MinorVersion: 3}
+	if len(config) != 0 {
+		cfg = config[0]
+		if cfg.Settings.PIDSize == 0 {
+			cfg.Settings = DefaultSettings()
+		}
+		if cfg.MinorVersion == 0 {
+			cfg.MinorVersion = 3
+		}
 	}
-	server.initWebSocketUpgrader()
+	if cfg.Settings.AccessKey == "" {
+		cfg.Settings.AccessKey = cfg.AccessKey
+	} else {
+		cfg.AccessKey = cfg.Settings.AccessKey
+	}
+	if cfg.MaxPacketPayload <= 0 {
+		cfg.MaxPacketPayload = cfg.Settings.FragmentSize
+	}
+	server := &PRUDPServer{
+		Settings:  cfg.Settings,
+		AccessKey: cfg.AccessKey, MinorVersion: cfg.MinorVersion,
+		MaxPacketPayload: cfg.MaxPacketPayload, CheckOrigin: cfg.CheckOrigin,
+		endpoints: make(map[byte]*Endpoint),
+	}
+	server.upgrader = websocket.Upgrader{CheckOrigin: func(r *http.Request) bool {
+		return server.CheckOrigin == nil || server.CheckOrigin(r)
+	}}
 	return server
 }
 
-func (server *Server) initWebSocketUpgrader() {
-	server.wsUpgraderOnce.Do(func() {
-		server.wsUpgrader = gws.NewUpgrader(server, &gws.ServerOption{
-			ReadBufferSize:     64 << 10,
-			ReadMaxPayloadSize: int(server.MaxMessageSize),
-			Authorize: func(request *http.Request, _ gws.SessionStorage) bool {
-				return server.WebSocketAuthorize == nil || server.WebSocketAuthorize(request)
-			},
-		})
-	})
+// NewServerWithConfig validates a server profile before constructing the
+// server. Use this when Settings is supplied by the application.
+func NewServerWithConfig(config ServerConfig) (*PRUDPServer, error) {
+	if config.Settings.PIDSize == 0 {
+		config.Settings = DefaultSettings()
+	}
+	if err := config.Settings.Validate(); err != nil {
+		return nil, err
+	}
+	return NewServer(config), nil
 }
 
-// PRUDPServer is an alias for Server for users familiar with NEX naming.
-type PRUDPServer = Server
-
-// NewPRUDPServer constructs a Switch PRUDPLite server.
-func NewPRUDPServer() *PRUDPServer { return NewServer() }
-
-// ListenAndServe serves the WebSocket endpoint on addr over plain HTTP. Put it
-// behind TLS or use http.Server.ServeTLS for production WSS.
-func (s *Server) ListenAndServe(addr string) error {
-	return http.ListenAndServe(addr, s)
-}
-
-// Handle registers or replaces one RMC method handler.
-func (s *Server) Handle(protocol, method uint32, handler MethodHandler) {
-	if s == nil || handler == nil {
+func (s *PRUDPServer) BindEndpoint(endpoint *Endpoint) {
+	if s == nil || endpoint == nil {
 		return
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.handlers == nil {
-		s.handlers = make(map[uint32]map[uint32]MethodHandler)
-	}
-	methods := s.handlers[protocol]
-	if methods == nil {
-		methods = make(map[uint32]MethodHandler)
-		s.handlers[protocol] = methods
-	}
-	methods[method] = handler
-}
-
-// Endpoint returns the endpoint bound to a PRUDPLite destination port.
-func (s *Server) Endpoint(port byte) *Endpoint {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.endpoints[port]
-}
-
-// BindEndpoint binds an endpoint to its PRUDPLite virtual destination port.
-func (s *Server) BindEndpoint(endpoint *Endpoint) {
-	if endpoint == nil {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.endpoints == nil {
-		s.endpoints = make(map[byte]*Endpoint)
-	}
 	s.endpoints[endpoint.StreamID] = endpoint
+	s.mu.Unlock()
 }
 
-// AddEndpoint creates, configures, registers and binds one endpoint.
-func (s *Server) AddEndpoint(streamID byte, accessKey string, protocols ...Protocol) *Endpoint {
-	if s == nil {
-		return nil
-	}
-	endpoint := NewSwitchV1Endpoint(streamID, accessKey, protocols...)
+func (s *PRUDPServer) BindPRUDPEndPoint(endpoint *Endpoint) { s.BindEndpoint(endpoint) }
+
+func (s *PRUDPServer) AddEndpoint(streamID byte, accessKey string, protocols ...Protocol) *Endpoint {
+	endpoint := NewEndpoint(streamID)
+	endpoint.AccessKey = accessKey
+	endpoint.RegisterProtocols(protocols...)
 	s.BindEndpoint(endpoint)
 	return endpoint
 }
 
-// BindEndPoint is kept for compatibility; prefer BindEndpoint.
-func (s *Server) BindEndPoint(endpoint *Endpoint) { s.BindEndpoint(endpoint) }
-
-// BindPRUDPEndPoint is the long form retained for nex-go-style call sites.
-func (s *Server) BindPRUDPEndPoint(endpoint *Endpoint) { s.BindEndpoint(endpoint) }
-
-// Register installs a protocol implementation on the default authentication
-// endpoint (port 1).
-func (s *Server) Register(protocol Protocol) {
-	if s == nil || protocol == nil {
-		return
-	}
-	endpoint := s.Endpoint(1)
-	if endpoint == nil {
-		endpoint = NewEndpoint(1)
-		s.BindEndpoint(endpoint)
-	}
-	endpoint.Register(protocol)
-}
-
-// RegisterProtocols installs protocol implementations on the default
-// authentication endpoint (port 1).
-func (s *Server) RegisterProtocols(protocols ...Protocol) {
-	if s == nil {
-		return
-	}
-	endpoint := s.Endpoint(1)
-	if endpoint == nil {
-		endpoint = NewEndpoint(1)
-		s.BindEndpoint(endpoint)
-	}
-	endpoint.RegisterProtocols(protocols...)
-}
-
-func (s *Server) lookup(protocol, method uint32) MethodHandler {
+func (s *PRUDPServer) Endpoint(streamID byte) *Endpoint {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.handlers[protocol][method]
+	return s.endpoints[streamID]
 }
 
-// ServeHTTP upgrades a WebSocket and serves the NEX session until disconnect.
-func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	s.initWebSocketUpgrader()
-	if r.Header.Get("Upgrade") == "" && r.Header.Get("Sec-WebSocket-Key") == "" && s.CustomHTTPHandler != nil {
-		s.CustomHTTPHandler.ServeHTTP(w, r)
-		return
-	}
-	socket, err := s.wsUpgrader.Upgrade(w, r)
+func (s *PRUDPServer) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	connection, err := s.upgrader.Upgrade(writer, request, nil)
 	if err != nil {
-		if s.Logger != nil {
-			s.Logger.Printf("WebSocket upgrade from %s failed: %v", r.RemoteAddr, err)
-		}
 		return
 	}
-	go socket.ReadLoop()
-}
-
-// OnOpen initializes a session for a successfully upgraded WebSocket.
-func (s *Server) OnOpen(socket *gws.Conn) {
-	session := &Session{server: s, socket: socket, remoteAddr: socket.RemoteAddr().String(), ctx: context.Background()}
-	s.wsSessions.Store(socket, session)
-}
-
-// OnClose removes the session and releases its outstanding reliable packets.
-func (s *Server) OnClose(socket *gws.Conn, _ error) {
-	if value, ok := s.wsSessions.LoadAndDelete(socket); ok {
-		value.(*Session).cleanup()
-	}
-}
-
-func (s *Server) OnPing(socket *gws.Conn, _ []byte) { _ = socket.WritePong(nil) }
-func (s *Server) OnPong(*gws.Conn, []byte)          {}
-
-// OnMessage routes binary WebSocket payloads through the PRUDPLite decoder.
-func (s *Server) OnMessage(socket *gws.Conn, message *gws.Message) {
-	defer message.Close()
-	if message.Opcode != gws.OpcodeBinary {
-		return
-	}
-	if value, ok := s.wsSessions.Load(socket); ok {
-		if err := value.(*Session).handleFrame(message.Bytes()); err != nil && s.Logger != nil {
-			s.Logger.Printf("PRUDPLite session from %s: %v", socket.RemoteAddr(), err)
-		}
-	}
-}
-
-// Session represents one established (or establishing) NEX connection.
-type Session struct {
-	stationMu    sync.RWMutex
-	stations     []StationURL
-	server       *Server
-	endpoint     *Endpoint
-	ws           *websocket.Conn
-	socket       *gws.Conn
-	remoteAddr   string
-	ctx          context.Context
-	writeMu      sync.Mutex
-	connected    bool
-	SessionID    uint32
-	minor        byte
-	PID          uint64
-	ConnectionID uint32
-	NATMapping   uint32
-	NATFiltering uint32
-	NATRTTMillis uint32
-	sourcePort   byte
-	destPort     byte
-	sourceType   byte
-	destType     byte
-	connSig      []byte
-	seq          atomic.Uint32
-	rmcCallID    atomic.Uint32
-	reassembler  Reassembler
-	reliableMu   sync.Mutex
-	reliable     map[uint16]*pendingPacket
-	receivedMu   sync.Mutex
-	received     map[uint16]struct{}
-	receivedIDs  []uint16
-}
-
-type pendingPacket struct {
-	packet  Packet
-	retries int
-	timer   *time.Timer
-}
-
-// Context returns the context attached to the HTTP request that opened the WS.
-func (s *Session) Context() context.Context { return s.ctx }
-
-// RemoteAddr returns the WebSocket peer address.
-func (s *Session) RemoteAddr() string {
-	if s.ws != nil {
-		return s.ws.RemoteAddr().String()
-	}
-	return s.remoteAddr
-}
-
-func (s *Session) serve() error {
+	session := &Session{server: s, conn: connection}
+	defer session.close()
 	for {
-		messageType, data, err := s.ws.ReadMessage()
+		messageType, data, err := connection.ReadMessage()
 		if err != nil {
-			return err
+			return
 		}
 		if messageType != websocket.BinaryMessage {
-			return errors.New("nex: expected binary WebSocket frame")
+			continue
 		}
-		if err := s.handleFrame(data); err != nil {
-			return err
+		packet, err := ParsePacket(data)
+		if err != nil {
+			s.logf("discard malformed packet: %v", err)
+			continue
+		}
+		if err := session.handle(packet); err != nil {
+			s.logf("close PRUDPLite session: %v", err)
+			return
 		}
 	}
 }
 
-func (s *Session) handleFrame(data []byte) error {
-	packet, err := Decode(data)
-	if err != nil {
-		return err
-	}
-	s.sourcePort = packet.DestPort
-	s.destPort = packet.SourcePort
-	s.sourceType = packet.DestType
-	s.destType = packet.SourceType
-	return s.handlePacket(packet)
+func (s *PRUDPServer) ListenAndServe(address string) error {
+	return http.ListenAndServe(address, s)
 }
 
-func (s *Session) handlePacket(packet Packet) error {
-	if handler := s.endpoint.packetHandler(packet.Type); handler != nil {
-		return handler(s, packet)
+func (s *PRUDPServer) logf(format string, values ...any) {
+	if s.Logger != nil {
+		s.Logger.Printf(format, values...)
 	}
+}
+
+type Session struct {
+	ID            uint32
+	PID           PID
+	ConnectionID  uint32
+	NATMapping    uint32
+	NATFiltering  uint32
+	NATRTTMillis  uint32
+	endpoint      *Endpoint
+	server        *PRUDPServer
+	conn          *websocket.Conn
+	writeMu       sync.Mutex
+	remote        string
+	connectionSig []byte
+	sourcePort    byte
+	destPort      byte
+	sourceType    byte
+	destType      byte
+	minorVersion  byte
+	connected     bool
+	packetID      atomic.Uint32
+	reassembler   Reassembler
+	stationMu     sync.RWMutex
+	stations      []StationURL
+}
+
+func (s *Session) RemoteAddr() string { return s.remote }
+
+func (s *Session) Settings() Settings {
+	if s == nil || s.server == nil {
+		return DefaultSettings()
+	}
+	return s.server.Settings
+}
+
+func (s *Session) handle(packet Packet) error {
+	s.remote = s.conn.RemoteAddr().String()
+	s.sourcePort, s.destPort = packet.DestPort, packet.SourcePort
+	s.sourceType, s.destType = packet.DestType, packet.SourceType
 	switch packet.Type {
-	case TypeSYN:
+	case PacketSYN:
 		return s.handleSYN(packet)
-	case TypeConnect:
+	case PacketConnect:
 		return s.handleConnect(packet)
-	case TypePing:
-		return s.sendPacket(Packet{
-			Type:     TypePing,
-			Flags:    FlagACK,
-			PacketID: packet.PacketID,
-		})
-	case TypePiaKeepalive:
-		if packet.Flags&FlagACK != 0 {
-			return nil
-		}
-		return s.sendPacket(Packet{
-			Type:     TypePiaKeepalive,
-			Flags:    FlagACK,
-			PacketID: packet.PacketID,
-		})
-	case TypeDisconnect:
-		for i := 0; i < 3; i++ {
-			if err := s.sendPacket(Packet{Type: TypeDisconnect, Flags: FlagACK, PacketID: packet.PacketID}); err != nil {
-				return err
-			}
-		}
-		return errors.New("nex: peer disconnected")
-	case TypeData:
+	case PacketData:
 		return s.handleData(packet)
+	case PacketPing:
+		return s.send(Packet{Type: PacketPing, Flags: FlagACK, PacketID: packet.PacketID})
+	case PacketDisconnect:
+		_ = s.send(Packet{Type: PacketDisconnect, Flags: FlagACK, PacketID: packet.PacketID})
+		return errors.New("nex: peer disconnected")
 	default:
 		return nil
 	}
@@ -344,302 +205,127 @@ func (s *Session) handlePacket(packet Packet) error {
 func (s *Session) handleSYN(packet Packet) error {
 	s.endpoint = s.server.Endpoint(packet.DestPort)
 	if s.endpoint == nil {
-		return fmt.Errorf("nex: no endpoint bound to virtual port %d", packet.DestPort)
+		return fmt.Errorf("nex: endpoint %d is not bound", packet.DestPort)
 	}
-	s.connSig = ConnectionSignature(s.RemoteAddr())
-	clientMinor := packet.MinorVersion
-	if clientMinor > s.server.MinorVersion {
-		clientMinor = s.server.MinorVersion
+	s.connectionSig = ConnectionSignature(s.remote)
+	s.minorVersion = packet.MinorVersion
+	if s.minorVersion > s.server.MinorVersion {
+		s.minorVersion = s.server.MinorVersion
 	}
-	s.minor = clientMinor
-	return s.sendPacket(Packet{
-		Type:                TypeSYN,
-		Flags:               FlagACK,
-		PacketID:            packet.PacketID,
-		MinorVersion:        clientMinor,
-		ConnectionSignature: s.connSig,
-	})
+	return s.send(Packet{Type: PacketSYN, Flags: FlagACK, PacketID: packet.PacketID, MinorVersion: s.minorVersion, ConnectionSignature: s.connectionSig})
 }
 
 func (s *Session) handleConnect(packet Packet) error {
-	if s.endpoint == nil || len(s.connSig) != md5.Size {
+	if s.endpoint == nil || len(s.connectionSig) == 0 {
 		return errors.New("nex: CONNECT received before SYN")
 	}
-	var proof []byte
-	proof = packet.Signature
-	accessKey := s.server.AccessKey
-	if s.endpoint.AccessKey != "" {
-		accessKey = s.endpoint.AccessKey
+	key := s.endpoint.AccessKey
+	if key == "" {
+		key = s.server.AccessKey
 	}
-	expected := LiteSignature(accessKey, s.connSig)
-	if len(s.connSig) != md5.Size || !hmac.Equal(proof, expected) {
-		return fmt.Errorf("nex: invalid Lite CONNECT signature")
+	if !hmac.Equal(packet.Signature, LiteSignature(key, s.connectionSig)) {
+		return errors.New("nex: invalid PRUDPLite signature")
 	}
-
 	var response []byte
-	connectHandler := s.server.ConnectHandler
 	if s.endpoint.ConnectHandler != nil {
-		connectHandler = s.endpoint.ConnectHandler
-	}
-	if connectHandler != nil {
 		var result uint32
-		response, result = connectHandler(s.ctx, s, packet.Payload)
+		response, result = s.endpoint.ConnectHandler(s, packet.Payload)
 		if result != 0 {
-			return fmt.Errorf("nex: CONNECT handler rejected peer: %v", NEXError(result))
+			return NEXError(result)
 		}
 	}
-	if err := s.sendPacket(Packet{
-		Type:         TypeConnect,
-		Flags:        FlagACK | FlagHasSize,
-		PacketID:     packet.PacketID,
-		MinorVersion: s.minor,
-		Payload:      response,
-	}); err != nil {
+	s.ID = s.server.nextID.Add(1)
+	if err := s.send(Packet{Type: PacketConnect, Flags: FlagACK, PacketID: packet.PacketID, MinorVersion: s.minorVersion, Payload: response}); err != nil {
 		return err
 	}
 	s.connected = true
-	s.endpoint.registerSession(s)
+	if s.endpoint.OnConnect != nil {
+		s.endpoint.OnConnect(s)
+	}
 	return nil
-}
-
-func (s *Session) cleanup() {
-	s.reliableMu.Lock()
-	for _, pending := range s.reliable {
-		pending.timer.Stop()
-	}
-	s.reliable = nil
-	s.reliableMu.Unlock()
-	if s.endpoint != nil {
-		s.endpoint.unregisterSession(s)
-	}
 }
 
 func (s *Session) handleData(packet Packet) error {
-	if packet.Flags&FlagMultiACK != 0 {
-		if len(packet.Payload) < 4 {
-			return fmt.Errorf("nex: malformed multi-ack payload")
-		}
-		extraCount := int(packet.Payload[1])
-		if len(packet.Payload) < 4+2*extraCount {
-			return fmt.Errorf("nex: incomplete multi-ack sequence list")
-		}
-		base := binary.LittleEndian.Uint16(packet.Payload[2:4])
-		extra := make(map[uint16]struct{}, extraCount)
-		for i := 0; i < extraCount; i++ {
-			extra[binary.LittleEndian.Uint16(packet.Payload[4+i*2:6+i*2])] = struct{}{}
-		}
-		s.acknowledgeThrough(base, extra)
+	if packet.HasFlag(FlagACK) {
 		return nil
 	}
-	if packet.Flags&FlagReliable != 0 && packet.Flags&FlagACK == 0 {
-		if err := s.sendPacket(Packet{Type: TypeData, Flags: FlagACK, PacketID: packet.PacketID}); err != nil {
+	if packet.HasFlag(FlagNeedACK) {
+		if err := s.send(Packet{Type: PacketData, Flags: FlagACK, PacketID: packet.PacketID}); err != nil {
 			return err
 		}
-		if s.isDuplicate(packet.PacketID) {
-			return nil
-		}
 	}
-	if packet.Flags&FlagACK != 0 {
-		s.acknowledge(packet.PacketID)
-		return nil
+	complete, ready, err := s.reassembler.Push(packet)
+	if err != nil || !ready {
+		return err
 	}
+	return s.dispatchRMC(complete.Payload)
+}
 
-	assembled, complete, err := s.reassembler.Push(packet)
+func (s *Session) dispatchRMC(data []byte) error {
+	request, err := ParseRMCMessage(s.server.Settings, data)
+	if err != nil || request.Mode != RMCModeRequest {
+		return errors.New("nex: invalid incoming RMC request")
+	}
+	handler := s.endpoint.lookup(request.Protocol, request.Method)
+	if handler == nil {
+		return s.sendRMCError(request.Protocol, request.Method, request.CallID, uint32(ErrCoreNotImplemented))
+	}
+	parameters, result := handler(s, request.Body)
+	if result != 0 {
+		return s.sendRMCError(request.Protocol, request.Method, request.CallID, result)
+	}
+	response, err := NewRMCResponse(s.server.Settings, request.Protocol, request.Method, request.CallID, parameters)
 	if err != nil {
 		return err
 	}
-	if complete && s.connected && len(assembled.Payload) > 0 {
-		return s.handleRMC(assembled.Payload)
-	}
-	return nil
+	return s.sendRMC(response)
 }
 
-func (s *Session) sendPacket(packet Packet) error {
-	packet.SourcePort = s.sourcePort
-	packet.DestPort = s.destPort
-	packet.SourceType = s.sourceType
-	packet.DestType = s.destType
-	parts, err := FragmentPacket(packet, s.server.MaxFragmentPayload)
+func (s *Session) sendRMCError(protocolID uint16, methodID, callID, result uint32) error {
+	response, err := NewRMCError(s.server.Settings, protocolID, methodID, callID, result)
 	if err != nil {
 		return err
 	}
-
-	for _, part := range parts {
-		if part.Type == TypeData && part.Flags&FlagACK == 0 {
-			part.PacketID = uint16(s.seq.Add(1))
-		}
-		if part.Type == TypeData && part.Flags&FlagNeedACK != 0 {
-			s.trackReliable(part)
-		}
-		if err := s.writePacket(part); err != nil {
-			if part.Type == TypeData && part.Flags&FlagNeedACK != 0 {
-				s.acknowledge(part.PacketID)
-			}
-			return err
-		}
-		if len(parts) > 1 && part.FragmentID != 0 && packet.Flags&FlagNeedACK != 0 && s.server.FragmentPacing > 0 {
-			time.Sleep(s.server.FragmentPacing)
-		}
-	}
-	return nil
+	return s.sendRMC(response)
 }
 
-func (s *Session) acknowledgeThrough(base uint16, extra map[uint16]struct{}) {
-	s.reliableMu.Lock()
-	for packetID, pending := range s.reliable {
-		_, listed := extra[packetID]
-		if listed || int16(base-packetID) >= 0 {
-			pending.timer.Stop()
-			delete(s.reliable, packetID)
-		}
+func (s *Session) sendRMC(message RMCMessage) error {
+	data, err := message.Encode()
+	if err != nil {
+		return err
 	}
-	s.reliableMu.Unlock()
+	return s.send(Packet{Type: PacketData, Flags: FlagReliable | FlagNeedACK, Payload: data})
 }
 
-func (s *Session) trackReliable(packet Packet) {
-	s.reliableMu.Lock()
-	if s.reliable == nil {
-		s.reliable = make(map[uint16]*pendingPacket)
+func (s *Session) send(packet Packet) error {
+	packet.SourcePort, packet.DestPort = s.destPort, s.sourcePort
+	packet.SourceType, packet.DestType = s.destType, s.sourceType
+	if packet.Type == PacketData && !packet.HasFlag(FlagACK) {
+		packet.PacketID = uint16(s.packetID.Add(1))
 	}
-	pending := &pendingPacket{packet: packet}
-	s.reliable[packet.PacketID] = pending
-	interval := s.server.ReliableRetryInterval
-	if interval <= 0 {
-		interval = 2 * time.Second
-	}
-	pending.timer = time.AfterFunc(interval, func() { s.retryReliable(packet.PacketID, pending) })
-	s.reliableMu.Unlock()
-}
-
-func (s *Session) acknowledge(packetID uint16) {
-	s.reliableMu.Lock()
-	if pending := s.reliable[packetID]; pending != nil {
-		pending.timer.Stop()
-		delete(s.reliable, packetID)
-	}
-	s.reliableMu.Unlock()
-}
-
-func (s *Session) retryReliable(packetID uint16, expected *pendingPacket) {
-	s.reliableMu.Lock()
-	pending := s.reliable[packetID]
-	if pending != expected {
-		s.reliableMu.Unlock()
-		return
-	}
-	maxRetries := s.server.MaxReliableRetries
-	if maxRetries <= 0 || pending.retries >= maxRetries {
-		delete(s.reliable, packetID)
-		s.reliableMu.Unlock()
-		return
-	}
-	pending.retries++
-	packet := pending.packet
-	interval := s.server.ReliableRetryInterval
-	if interval <= 0 {
-		interval = 2 * time.Second
-	}
-	pending.timer = time.AfterFunc(interval, func() { s.retryReliable(packetID, expected) })
-	s.reliableMu.Unlock()
-	_ = s.writePacket(packet)
-}
-
-func (s *Session) isDuplicate(packetID uint16) bool {
-	s.receivedMu.Lock()
-	defer s.receivedMu.Unlock()
-	if s.received == nil {
-		s.received = make(map[uint16]struct{})
-	}
-	if _, exists := s.received[packetID]; exists {
-		return true
-	}
-	s.received[packetID] = struct{}{}
-	s.receivedIDs = append(s.receivedIDs, packetID)
-	if len(s.receivedIDs) > 1024 {
-		oldest := s.receivedIDs[0]
-		s.receivedIDs = s.receivedIDs[1:]
-		delete(s.received, oldest)
-	}
-	return false
-}
-
-func (s *Session) writePacket(packet Packet) error {
-	data, err := packet.Encode()
+	parts, err := FragmentPacket(packet, s.server.MaxPacketPayload)
 	if err != nil {
 		return err
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if s.socket != nil {
-		return s.socket.WriteMessage(gws.OpcodeBinary, data)
+	for _, part := range parts {
+		data, err := part.MarshalBinary()
+		if err != nil {
+			return err
+		}
+		if err := s.conn.WriteMessage(websocket.BinaryMessage, data); err != nil {
+			return err
+		}
 	}
-	return s.ws.WriteMessage(websocket.BinaryMessage, data)
+	return nil
 }
 
-func (s *Session) handleRMC(data []byte) error {
-	request, err := ParseRMCMessage(data)
-	if err != nil {
-		return err
+func (s *Session) close() {
+	if s.endpoint != nil && s.endpoint.OnDisconnect != nil && s.connected {
+		s.endpoint.OnDisconnect(s)
 	}
-	if !request.IsRequest {
-		return errors.New("nex: received an RMC response where a request was expected")
-	}
-	if s.endpoint != nil {
-		s.endpoint.notifyRMC(s, request)
-	}
-
-	var handler MethodHandler
-	if s.endpoint != nil {
-		handler = s.endpoint.lookup(uint32(request.ProtocolID), request.MethodID)
-	}
-	if handler == nil {
-		handler = s.server.lookup(uint32(request.ProtocolID), request.MethodID)
-	}
-	response := RMCMessage{
-		ProtocolID: request.ProtocolID,
-		IsSuccess:  true,
-		CallID:     request.CallID,
-		MethodID:   request.MethodID,
-	}
-	if handler == nil {
-		response.ErrorCode = uint32(ErrCoreNotImplemented)
-		response.IsSuccess = false
-	} else {
-		response.Parameters, response.ErrorCode = handler(s.ctx, s, request.Parameters)
-		response.IsSuccess = response.ErrorCode == 0
-	}
-
-	data, err = response.MarshalBinary()
-	if err != nil {
-		return err
-	}
-	return s.sendPacket(Packet{Type: TypeData, Flags: FlagReliable | FlagNeedACK, Payload: data})
+	_ = s.conn.Close()
 }
 
-// SendNotification sends an unsolicited encoded RMC notification packet.
-func (s *Session) SendNotification(payload []byte) error {
-	return s.sendPacket(Packet{Type: TypeData, Flags: FlagReliable | FlagNeedACK, Payload: payload})
-}
-
-// PushNotification sends a Switch NotificationEvent as an unsolicited RMC
-// request from the server to this session.
-func (s *Session) PushNotification(event NotificationEvent) error {
-	writer := NewWriter()
-	if err := EncodeStructure(writer, &event); err != nil {
-		return err
-	}
-	parameters, err := writer.Bytes()
-	if err != nil {
-		return err
-	}
-	callID := 0xfffe0000 + s.rmcCallID.Add(1)
-	message := NewRMCRequest(ProtocolNotifications, callID, NotificationMethodProcessEvent, parameters)
-	data, err := message.MarshalBinary()
-	if err != nil {
-		return err
-	}
-	return s.SendNotification(data)
-}
-
-// SendPacket sends an application-owned PRUDPLite packet on this session.
-func (s *Session) SendPacket(packet Packet) error { return s.sendPacket(packet) }
+func (s *Session) Context() context.Context { return context.Background() }

@@ -2,103 +2,135 @@ package nex
 
 import "context"
 
-// Method IDs for the Secure Connection protocol (11).
 const (
-	SecureMethodRegister uint32 = iota + 1
-	SecureMethodRequestConnectionData
-	SecureMethodRequestURLs
-	SecureMethodRegisterEx
-	SecureMethodTestConnectivity
-	SecureMethodUpdateURLs
-	SecureMethodReplaceURL
-	SecureMethodSendReport
+	SecureRegister              uint32 = 0x01
+	SecureRequestConnectionData uint32 = 0x02
+	SecureRequestURLs           uint32 = 0x03
+	SecureRegisterEx            uint32 = 0x04
+	SecureTestConnectivity      uint32 = 0x05
+	SecureUpdateURLs            uint32 = 0x06
+	SecureReplaceURL            uint32 = 0x07
+	SecureSendReport            uint32 = 0x08
 )
 
-// ConnectionData associates a peer StationURL with its rendezvous connection ID.
-type ConnectionData struct {
-	StationURL   StationURL
-	ConnectionID uint32
+type SecureConnectionProtocol struct{}
+
+func (*SecureConnectionProtocol) ID() uint16 { return ProtocolSecureConnection }
+
+func (p *SecureConnectionProtocol) Register(endpoint *Endpoint) {
+	endpoint.Handle(ProtocolSecureConnection, SecureRegister, p.register)
+	endpoint.Handle(ProtocolSecureConnection, SecureUpdateURLs, p.updateURLs)
+	endpoint.Handle(ProtocolSecureConnection, SecureTestConnectivity, func(_ *Session, params []byte) ([]byte, uint32) {
+		if len(params) != 0 {
+			return nil, uint32(ErrCoreInvalidArgument)
+		}
+		return nil, 0
+	})
 }
 
-// SecureConnectionClient exposes raw and common typed secure-connection calls.
+func (p *SecureConnectionProtocol) register(session *Session, params []byte) ([]byte, uint32) {
+	reader := NewReader(params)
+	count := reader.Uint32()
+	if count > 32 {
+		return nil, uint32(ErrCoreInvalidArgument)
+	}
+	stations := make([]StationURL, 0, count)
+	for i := uint32(0); i < count; i++ {
+		var station StationURL
+		if err := station.UnmarshalNEX(reader); err != nil {
+			return nil, uint32(ErrCoreInvalidArgument)
+		}
+		stations = append(stations, station)
+	}
+	if checkMethodPayload(reader) != nil {
+		return nil, uint32(ErrCoreInvalidArgument)
+	}
+	for i := range stations {
+		stations[i].SetPrincipalID(session.PID)
+		stations[i].SetRVConnectionID(session.ID)
+	}
+	session.stationMu.Lock()
+	session.stations = stations
+	session.stationMu.Unlock()
+	writer := NewWriter()
+	writer.Result(0)
+	writer.Uint32(session.ID)
+	public := StationURL{Scheme: "prudp", Params: map[string]string{"address": session.RemoteAddr()}, Custom: map[string]string{}}
+	if len(stations) != 0 {
+		public = stations[0]
+	}
+	if err := public.MarshalNEX(writer); err != nil {
+		return nil, uint32(ErrCoreInvalidArgument)
+	}
+	response, err := writer.Bytes()
+	if err != nil {
+		return nil, uint32(ErrCoreInvalidArgument)
+	}
+	return response, 0
+}
+
+func (p *SecureConnectionProtocol) updateURLs(session *Session, params []byte) ([]byte, uint32) {
+	reader := NewReader(params)
+	count := reader.Uint32()
+	if count > 32 {
+		return nil, uint32(ErrCoreInvalidArgument)
+	}
+	stations := make([]StationURL, 0, count)
+	for i := uint32(0); i < count; i++ {
+		var station StationURL
+		if err := station.UnmarshalNEX(reader); err != nil {
+			return nil, uint32(ErrCoreInvalidArgument)
+		}
+		stations = append(stations, station)
+	}
+	if checkMethodPayload(reader) != nil {
+		return nil, uint32(ErrCoreInvalidArgument)
+	}
+	session.stationMu.Lock()
+	session.stations = stations
+	session.stationMu.Unlock()
+	return nil, 0
+}
+
+func (s *Session) Stations() []StationURL {
+	s.stationMu.RLock()
+	defer s.stationMu.RUnlock()
+	copyOfStations := make([]StationURL, len(s.stations))
+	copy(copyOfStations, s.stations)
+	return copyOfStations
+}
+
 type SecureConnectionClient struct{ ProtocolClient }
 
 func NewSecureConnectionClient(invoker RMCInvoker) *SecureConnectionClient {
-	return &SecureConnectionClient{ProtocolClient{Invoker: invoker, ProtocolID: ProtocolSecureConnection}}
+	return &SecureConnectionClient{ProtocolClient: NewProtocolClient(invoker, ProtocolSecureConnection)}
 }
 
-// Register publishes the caller's local station URLs and returns the server's
-// connection ID and public URL.
-func (client *SecureConnectionClient) Register(ctx context.Context, urls []StationURL) (uint32, StationURL, error) {
-	parameters, err := encodeMethodParameters(func(writer *Writer) error {
-		return writeStationURLList(writer, urls)
-	})
-	if err != nil {
-		return 0, StationURL{}, err
-	}
-	data, err := client.Call(ctx, SecureMethodRegister, parameters)
-	if err != nil {
-		return 0, StationURL{}, err
-	}
-	var connectionID uint32
-	var publicURL StationURL
-	err = decodeMethodResponse(data, func(reader *Reader) error {
-		result := reader.Result()
-		if result.IsError() {
-			return result
+func (c *SecureConnectionClient) Register(ctx context.Context, stations []StationURL) (uint32, StationURL, error) {
+	var id uint32
+	var public StationURL
+	err := c.CallTyped(ctx, SecureRegister, encodeStationList(stations), func(r *Reader) error {
+		if result := r.Result(); result.IsError() {
+			return NEXError(result)
 		}
-		connectionID = reader.Uint32()
-		if err := publicURL.UnmarshalNEX(reader); err != nil {
-			return err
+		id = r.Uint32()
+		return public.UnmarshalNEX(r)
+	})
+	return id, public, err
+}
+
+func (c *SecureConnectionClient) UpdateURLs(ctx context.Context, stations []StationURL) error {
+	return c.CallTyped(ctx, SecureUpdateURLs, encodeStationList(stations), nil)
+}
+
+func encodeStationList(stations []StationURL) func(*Writer) error {
+	return func(w *Writer) error {
+		w.Uint32(uint32(len(stations)))
+		for _, station := range stations {
+			if err := station.MarshalNEX(w); err != nil {
+				return err
+			}
 		}
-		return reader.Err()
-	})
-	return connectionID, publicURL, err
-}
-
-// TestConnectivity sends the protocol's zero-parameter connectivity check.
-func (client *SecureConnectionClient) TestConnectivity(ctx context.Context) error {
-	_, err := client.Call(ctx, SecureMethodTestConnectivity, nil)
-	return err
-}
-
-// UpdateURLs replaces the caller's registered station URL list.
-func (client *SecureConnectionClient) UpdateURLs(ctx context.Context, urls []StationURL) error {
-	parameters, err := encodeMethodParameters(func(writer *Writer) error {
-		return writeStationURLList(writer, urls)
-	})
-	if err != nil {
-		return err
+		return w.Err()
 	}
-	_, err = client.Call(ctx, SecureMethodUpdateURLs, parameters)
-	return err
-}
-
-// SendReport forwards an opaque monitoring report to the secure server.
-func (client *SecureConnectionClient) SendReport(ctx context.Context, reportID uint32, report []byte) error {
-	parameters, err := encodeMethodParameters(func(writer *Writer) error {
-		writer.Uint32(reportID)
-		writer.QBuffer(report)
-		return writer.Err()
-	})
-	if err != nil {
-		return err
-	}
-	_, err = client.Call(ctx, SecureMethodSendReport, parameters)
-	return err
-}
-
-// ReplaceURL updates one of the caller's advertised stations.
-func (client *SecureConnectionClient) ReplaceURL(ctx context.Context, previous, replacement StationURL) error {
-	params, err := encodeMethodParameters(func(w *Writer) error {
-		if err := previous.MarshalNEX(w); err != nil {
-			return err
-		}
-		return replacement.MarshalNEX(w)
-	})
-	if err != nil {
-		return err
-	}
-	_, err = client.Call(ctx, SecureMethodReplaceURL, params)
-	return err
 }

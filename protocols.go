@@ -1,35 +1,41 @@
 package nex
 
-// Common NEX RMC protocol IDs shared by many titles. Games may define more.
+import "fmt"
+
 const (
-	ProtocolRemoteLog             uint16 = 1
-	ProtocolNATTraversal          uint16 = 3
-	ProtocolTicketGranting        uint16 = 10
-	ProtocolSecureConnection      uint16 = 11
-	ProtocolNotifications         uint16 = 14
-	ProtocolMonitoring            uint16 = 19
-	ProtocolMatchmaking           uint16 = 21
-	ProtocolMessaging             uint16 = 23
-	ProtocolPersistentStore       uint16 = 24
-	ProtocolAccountManagement     uint16 = 25
-	ProtocolMatchmakingExtension  uint16 = 50
-	ProtocolNintendoNotifications uint16 = 100
-	ProtocolNintendoMatchmaking   uint16 = 109
-	ProtocolUtility               uint16 = 110
-	ProtocolRanking               uint16 = 112
-	ProtocolDataStore             uint16 = 115
-	ProtocolDebug                 uint16 = 116
-	ProtocolServiceItem           uint16 = 119
-	ProtocolMatchmakeReferee      uint16 = 120
-	ProtocolSubscriber            uint16 = 121
-	ProtocolRanking2              uint16 = 122
-	ProtocolAAUser                uint16 = 123
-	ProtocolScreening             uint16 = 124
+	ProtocolNATTraversal      uint16 = 0x03
+	ProtocolTicketGranting    uint16 = 0x0A
+	ProtocolSecureConnection  uint16 = 0x0B
+	ProtocolNotifications     uint16 = 0x0E
+	ProtocolMatchmaking       uint16 = 0x15
+	ProtocolMessaging         uint16 = 0x17
+	ProtocolPersistentStore   uint16 = 0x18
+	ProtocolAccountManagement uint16 = 0x19
+	ProtocolMatchmakingExt    uint16 = 0x32
+	ProtocolUtility           uint16 = 0x6E
+	ProtocolRanking           uint16 = 0x70
+	ProtocolDataStore         uint16 = 0x73
 )
 
-// Protocol is a service implementation that registers its method handlers on
-// an endpoint. ID identifies the protocol namespace used in each RMC message.
+// MethodHandler is one endpoint method. A zero result means success.
+type MethodHandler func(*Session, []byte) ([]byte, uint32)
+
+// Protocol installs one service's handlers on an endpoint.
 type Protocol interface {
 	ID() uint16
-	RegisterEndpoint(*Endpoint)
+	Register(*Endpoint)
+}
+
+func methodKey(protocolID uint16, methodID uint32) uint64 {
+	return uint64(protocolID)<<32 | uint64(methodID)
+}
+
+func checkMethodPayload(reader *Reader) error {
+	if err := reader.Err(); err != nil {
+		return err
+	}
+	if reader.Remaining() != 0 {
+		return fmt.Errorf("nex: method has %d trailing bytes", reader.Remaining())
+	}
+	return nil
 }

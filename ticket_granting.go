@@ -1,79 +1,58 @@
 package nex
 
-import (
-	"context"
-	"errors"
-)
+import "context"
 
-// Ticket Granting method IDs used by the Nintendo Switch profile.
 const (
-	TicketGrantingMethodLogin uint32 = iota + 1
-	TicketGrantingMethodLoginEx
-	TicketGrantingMethodRequestTicket
-	TicketGrantingMethodGetPID
-	TicketGrantingMethodGetName
-	TicketGrantingMethodLoginWithContext
+	TicketGrantingLogin            uint32 = 0x01
+	TicketGrantingLoginEx          uint32 = 0x02
+	TicketGrantingRequestTicket    uint32 = 0x03
+	TicketGrantingGetPID           uint32 = 0x04
+	TicketGrantingGetName          uint32 = 0x05
+	TicketGrantingLoginWithContext uint32 = 0x06
 )
 
-// TicketProvider supplies game-account and ticket policy to the service.
-// Authentication token validation stays application-owned.
 type TicketProvider interface {
-	RequestTicket(context.Context, uint64, uint64) (ticket []byte, sourceKey string, result NEXError)
-	PIDForName(context.Context, string) (uint64, bool)
-	NameForPID(context.Context, uint64) (string, bool)
+	RequestTicket(context.Context, PID, PID) ([]byte, string, NEXError)
+	PIDForName(context.Context, string) (PID, bool)
+	NameForPID(context.Context, PID) (string, bool)
 }
 
-// TicketGrantingProtocol implements RequestTicket, GetPID and GetName.
-// Login variants are delegated because token formats vary between backends.
 type TicketGrantingProtocol struct {
 	Provider     TicketProvider
-	LoginHandler func(context.Context, uint32, []byte) ([]byte, uint32)
+	LoginHandler func(*Session, uint32, []byte) ([]byte, uint32)
 }
 
-func (protocol *TicketGrantingProtocol) ID() uint16 { return ProtocolTicketGranting }
+func (*TicketGrantingProtocol) ID() uint16 { return ProtocolTicketGranting }
 
-// RegisterEndpoint installs Switch Ticket Granting handlers on endpoint.
-func (protocol *TicketGrantingProtocol) RegisterEndpoint(endpoint *Endpoint) {
-	if endpoint == nil {
-		return
-	}
-	endpoint.Handle(uint32(ProtocolTicketGranting), TicketGrantingMethodRequestTicket, protocol.requestTicket)
-	endpoint.Handle(uint32(ProtocolTicketGranting), TicketGrantingMethodGetPID, protocol.getPID)
-	endpoint.Handle(uint32(ProtocolTicketGranting), TicketGrantingMethodGetName, protocol.getName)
-	for _, method := range []uint32{
-		TicketGrantingMethodLogin,
-		TicketGrantingMethodLoginEx,
-		TicketGrantingMethodLoginWithContext,
-	} {
-		method := method
-		endpoint.Handle(uint32(ProtocolTicketGranting), method, func(ctx context.Context, _ *Session, params []byte) ([]byte, uint32) {
-			if protocol.LoginHandler == nil {
+func (p *TicketGrantingProtocol) Register(endpoint *Endpoint) {
+	endpoint.Handle(ProtocolTicketGranting, TicketGrantingRequestTicket, p.requestTicket)
+	endpoint.Handle(ProtocolTicketGranting, TicketGrantingGetPID, p.getPID)
+	endpoint.Handle(ProtocolTicketGranting, TicketGrantingGetName, p.getName)
+	for _, methodID := range []uint32{TicketGrantingLogin, TicketGrantingLoginEx, TicketGrantingLoginWithContext} {
+		id := methodID
+		endpoint.Handle(ProtocolTicketGranting, id, func(session *Session, params []byte) ([]byte, uint32) {
+			if p.LoginHandler == nil {
 				return nil, uint32(ErrCoreNotImplemented)
 			}
-			return protocol.LoginHandler(ctx, method, params)
+			return p.LoginHandler(session, id, params)
 		})
 	}
 }
 
-func (protocol *TicketGrantingProtocol) requestTicket(ctx context.Context, _ *Session, params []byte) ([]byte, uint32) {
-	if protocol.Provider == nil {
+func (p *TicketGrantingProtocol) requestTicket(_ *Session, params []byte) ([]byte, uint32) {
+	if p.Provider == nil {
 		return nil, uint32(ErrCoreInitialization)
 	}
 	reader := NewReader(params)
-	sourcePID := uint64(reader.PID())
-	targetPID := uint64(reader.PID())
-	if err := reader.Err(); err != nil || reader.Remaining() != 0 {
+	source, target := reader.PID(), reader.PID()
+	if checkMethodPayload(reader) != nil {
 		return nil, uint32(ErrCoreInvalidArgument)
 	}
-
-	ticket, sourceKey, result := protocol.Provider.RequestTicket(ctx, sourcePID, targetPID)
+	ticket, sourceKey, result := p.Provider.RequestTicket(context.Background(), source, target)
 	writer := NewWriter()
-	writer.Uint32(uint32(result))
+	writer.Result(Result(result))
 	writer.Buffer(ticket)
 	writer.String(sourceKey)
-	if err := writer.Err(); err != nil {
-		return nil, uint32(ErrCoreInvalidArgument)
-	}
 	response, err := writer.Bytes()
 	if err != nil {
 		return nil, uint32(ErrCoreInvalidArgument)
@@ -81,136 +60,73 @@ func (protocol *TicketGrantingProtocol) requestTicket(ctx context.Context, _ *Se
 	return response, 0
 }
 
-func (protocol *TicketGrantingProtocol) getPID(ctx context.Context, _ *Session, params []byte) ([]byte, uint32) {
-	if protocol.Provider == nil {
+func (p *TicketGrantingProtocol) getPID(_ *Session, params []byte) ([]byte, uint32) {
+	if p.Provider == nil {
 		return nil, uint32(ErrCoreInitialization)
 	}
 	reader := NewReader(params)
-	username := reader.String()
-	if err := reader.Err(); err != nil || reader.Remaining() != 0 {
+	name := reader.String()
+	if checkMethodPayload(reader) != nil {
 		return nil, uint32(ErrCoreInvalidArgument)
 	}
-	pid, found := protocol.Provider.PIDForName(ctx, username)
-	if !found {
-		pid = 0
+	pid, ok := p.Provider.PIDForName(context.Background(), name)
+	if !ok {
+		return nil, uint32(ErrRVInvalidUsername)
 	}
 	writer := NewWriter()
-	writer.PID(PID(pid))
+	writer.PID(pid)
 	response, _ := writer.Bytes()
 	return response, 0
 }
 
-func (protocol *TicketGrantingProtocol) getName(ctx context.Context, _ *Session, params []byte) ([]byte, uint32) {
-	if protocol.Provider == nil {
+func (p *TicketGrantingProtocol) getName(_ *Session, params []byte) ([]byte, uint32) {
+	if p.Provider == nil {
 		return nil, uint32(ErrCoreInitialization)
 	}
 	reader := NewReader(params)
 	pid := reader.PID()
-	if err := reader.Err(); err != nil || reader.Remaining() != 0 {
+	if checkMethodPayload(reader) != nil {
 		return nil, uint32(ErrCoreInvalidArgument)
 	}
-	name, found := protocol.Provider.NameForPID(ctx, uint64(pid))
-	if !found {
-		name = ""
+	name, ok := p.Provider.NameForPID(context.Background(), pid)
+	if !ok {
+		return nil, uint32(ErrRVInvalidUsername)
 	}
 	writer := NewWriter()
 	writer.String(name)
-	if err := writer.Err(); err != nil {
-		return nil, uint32(ErrCoreInvalidArgument)
-	}
 	response, _ := writer.Bytes()
 	return response, 0
 }
 
-// TicketGrantingClient invokes the common Switch authentication methods.
 type TicketGrantingClient struct{ ProtocolClient }
 
 func NewTicketGrantingClient(invoker RMCInvoker) *TicketGrantingClient {
-	return &TicketGrantingClient{ProtocolClient{Invoker: invoker, ProtocolID: ProtocolTicketGranting}}
+	return &TicketGrantingClient{ProtocolClient: NewProtocolClient(invoker, ProtocolTicketGranting)}
 }
 
-// RequestTicket requests a server ticket for targetPID from sourcePID.
-func (client *TicketGrantingClient) RequestTicket(ctx context.Context, sourcePID, targetPID PID) (Result, []byte, string, error) {
-	parameters, err := encodeMethodParameters(func(writer *Writer) error {
-		writer.PID(sourcePID)
-		writer.PID(targetPID)
-		return writer.Err()
-	})
-	if err != nil {
-		return 0, nil, "", err
-	}
-	data, err := client.Call(ctx, TicketGrantingMethodRequestTicket, parameters)
-	if err != nil {
-		return 0, nil, "", err
-	}
-	var result Result
-	var ticket []byte
-	var sourceKey string
-	err = decodeMethodResponse(data, func(reader *Reader) error {
-		result = Result(reader.Uint32())
-		ticket = reader.Buffer()
-		sourceKey = reader.String()
-		return reader.Err()
-	})
-	return result, ticket, sourceKey, err
-}
-
-// GetPID resolves a principal name to its PID.
-func (client *TicketGrantingClient) GetPID(ctx context.Context, name string) (PID, error) {
-	parameters, err := encodeMethodParameters(func(writer *Writer) error {
-		writer.String(name)
-		return writer.Err()
-	})
-	if err != nil {
-		return 0, err
-	}
-	data, err := client.Call(ctx, TicketGrantingMethodGetPID, parameters)
-	if err != nil {
-		return 0, err
-	}
+func (c *TicketGrantingClient) GetPID(ctx context.Context, name string) (PID, error) {
 	var pid PID
-	err = decodeMethodResponse(data, func(reader *Reader) error { pid = reader.PID(); return reader.Err() })
+	err := c.CallTyped(ctx, TicketGrantingGetPID, func(w *Writer) error { w.String(name); return w.Err() }, func(r *Reader) error { pid = r.PID(); return r.Err() })
 	return pid, err
 }
 
-// GetName resolves a PID to its principal name.
-func (client *TicketGrantingClient) GetName(ctx context.Context, pid PID) (string, error) {
-	parameters, err := encodeMethodParameters(func(writer *Writer) error {
-		writer.PID(pid)
-		return writer.Err()
-	})
-	if err != nil {
-		return "", err
-	}
-	data, err := client.Call(ctx, TicketGrantingMethodGetName, parameters)
-	if err != nil {
-		return "", err
-	}
+func (c *TicketGrantingClient) GetName(ctx context.Context, pid PID) (string, error) {
 	var name string
-	err = decodeMethodResponse(data, func(reader *Reader) error { name = reader.String(); return reader.Err() })
+	err := c.CallTyped(ctx, TicketGrantingGetName, func(w *Writer) error { w.PID(pid); return w.Err() }, func(r *Reader) error { name = r.String(); return r.Err() })
 	return name, err
 }
 
-// Login forwards a Switch authentication variant with game-defined parameters.
-func (client *TicketGrantingClient) Login(ctx context.Context, methodID uint32, parameters []byte) ([]byte, error) {
-	switch methodID {
-	case TicketGrantingMethodLogin, TicketGrantingMethodLoginEx, TicketGrantingMethodLoginWithContext:
-		return client.Call(ctx, methodID, parameters)
-	default:
-		return nil, errors.New("nex: method is not a Ticket Granting login variant")
-	}
-}
-
-// ValidateTicketRequest decodes RequestTicket's two Switch PID parameters.
-func ValidateTicketRequest(data []byte) (sourcePID, targetPID PID, err error) {
-	reader := NewReader(data)
-	sourcePID = reader.PID()
-	targetPID = reader.PID()
-	if err = reader.Err(); err != nil {
-		return 0, 0, err
-	}
-	if reader.Remaining() != 0 {
-		return 0, 0, errors.New("nex: trailing RequestTicket bytes")
-	}
-	return sourcePID, targetPID, nil
+func (c *TicketGrantingClient) RequestTicket(ctx context.Context, source, target PID) ([]byte, string, error) {
+	var ticket []byte
+	var sourceKey string
+	err := c.CallTyped(ctx, TicketGrantingRequestTicket, func(w *Writer) error { w.PID(source); w.PID(target); return w.Err() }, func(r *Reader) error {
+		result := r.Result()
+		if result.IsError() {
+			return NEXError(result)
+		}
+		ticket = r.Buffer()
+		sourceKey = r.String()
+		return r.Err()
+	})
+	return ticket, sourceKey, err
 }

@@ -2,7 +2,6 @@ package nex
 
 import "fmt"
 
-// NEXError is a wire result code returned by an RMC error response.
 type NEXError uint32
 
 const (
@@ -49,63 +48,37 @@ const (
 )
 
 var errorNames = map[NEXError]string{
-	ErrCoreUnknown:             "Core::Unknown",
-	ErrCoreNotImplemented:      "Core::NotImplemented",
-	ErrCoreInvalidPointer:      "Core::InvalidPointer",
-	ErrCoreOperationAborted:    "Core::OperationAborted",
-	ErrCoreException:           "Core::Exception",
-	ErrCoreAccessDenied:        "Core::AccessDenied",
-	ErrCoreInvalidHandle:       "Core::InvalidHandle",
-	ErrCoreInvalidIndex:        "Core::InvalidIndex",
-	ErrCoreOutOfMemory:         "Core::OutOfMemory",
-	ErrCoreInvalidArgument:     "Core::InvalidArgument",
-	ErrCoreTimeout:             "Core::Timeout",
-	ErrCoreInitialization:      "Core::InitializationFailure",
-	ErrCoreCallInitiation:      "Core::CallInitiationFailure",
-	ErrCoreRegistration:        "Core::RegistrationError",
-	ErrCoreBufferOverflow:      "Core::BufferOverflow",
-	ErrCoreInvalidLockState:    "Core::InvalidLockState",
-	ErrCoreInvalidSequence:     "Core::InvalidSequence",
-	ErrCoreSystem:              "Core::SystemError",
-	ErrCoreCancelled:           "Core::Cancelled",
-	ErrDDLInvalidSignature:     "DDL::InvalidSignature",
-	ErrDDLIncorrectVersion:     "DDL::IncorrectVersion",
-	ErrRVConnectionFailure:     "RendezVous::ConnectionFailure",
-	ErrRVNotAuthenticated:      "RendezVous::NotAuthenticated",
-	ErrRVInvalidUsername:       "RendezVous::InvalidUsername",
-	ErrRVInvalidPassword:       "RendezVous::InvalidPassword",
-	ErrRVUsernameExists:        "RendezVous::UsernameAlreadyExists",
-	ErrRVAccountDisabled:       "RendezVous::AccountDisabled",
-	ErrRVAccountExpired:        "RendezVous::AccountExpired",
-	ErrRVInvalidPrincipal:      "RendezVous::InvalidPrincipalID",
-	ErrRVConnectionLimit:       "RendezVous::MaxConnectionNumberReached",
-	ErrTransportUnknown:        "Transport::Unknown",
-	ErrTransportConnection:     "Transport::ConnectionFailure",
-	ErrTransportInvalidURL:     "Transport::InvalidUrl",
-	ErrTransportInvalidKey:     "Transport::InvalidKey",
-	ErrTransportIO:             "Transport::IOError",
-	ErrTransportTimeout:        "Transport::Timeout",
-	ErrTransportReset:          "Transport::ConnectionReset",
-	ErrTransportAuthentication: "Transport::IncorrectRemoteAuthentication",
-	ErrTransportServerRequest:  "Transport::ServerRequestError",
-	ErrTransportNotFound:       "Transport::NotFound",
+	ErrCoreUnknown: "Core::Unknown", ErrCoreNotImplemented: "Core::NotImplemented",
+	ErrCoreInvalidPointer: "Core::InvalidPointer", ErrCoreOperationAborted: "Core::OperationAborted",
+	ErrCoreException: "Core::Exception", ErrCoreAccessDenied: "Core::AccessDenied",
+	ErrCoreInvalidHandle: "Core::InvalidHandle", ErrCoreInvalidIndex: "Core::InvalidIndex",
+	ErrCoreOutOfMemory: "Core::OutOfMemory", ErrCoreInvalidArgument: "Core::InvalidArgument",
+	ErrCoreTimeout: "Core::Timeout", ErrCoreInitialization: "Core::InitializationFailure",
+	ErrCoreCallInitiation: "Core::CallInitiationFailure", ErrCoreRegistration: "Core::RegistrationError",
+	ErrCoreBufferOverflow: "Core::BufferOverflow", ErrCoreInvalidLockState: "Core::InvalidLockState",
+	ErrCoreInvalidSequence: "Core::InvalidSequence", ErrCoreSystem: "Core::SystemError",
+	ErrCoreCancelled: "Core::Cancelled", ErrDDLInvalidSignature: "DDL::InvalidSignature",
+	ErrDDLIncorrectVersion: "DDL::IncorrectVersion", ErrRVConnectionFailure: "RendezVous::ConnectionFailure",
+	ErrRVNotAuthenticated: "RendezVous::NotAuthenticated", ErrRVInvalidUsername: "RendezVous::InvalidUsername",
+	ErrRVInvalidPassword: "RendezVous::InvalidPassword", ErrRVUsernameExists: "RendezVous::UsernameAlreadyExists",
+	ErrRVAccountDisabled: "RendezVous::AccountDisabled", ErrRVAccountExpired: "RendezVous::AccountExpired",
+	ErrRVInvalidPrincipal: "RendezVous::InvalidPrincipalID", ErrRVConnectionLimit: "RendezVous::MaxConnectionNumberReached",
+	ErrTransportUnknown: "Transport::Unknown", ErrTransportConnection: "Transport::ConnectionFailure",
+	ErrTransportInvalidURL: "Transport::InvalidUrl", ErrTransportInvalidKey: "Transport::InvalidKey",
+	ErrTransportIO: "Transport::IOError", ErrTransportTimeout: "Transport::Timeout",
+	ErrTransportReset: "Transport::ConnectionReset", ErrTransportAuthentication: "Transport::IncorrectRemoteAuthentication",
+	ErrTransportServerRequest: "Transport::ServerRequestError", ErrTransportNotFound: "Transport::NotFound",
 }
 
-// Error formats an NEX result code with its known symbolic name.
-func (code *NEXError) Error() string {
-	if code == nil {
-		return "NEX error <nil>"
+func (e NEXError) Error() string {
+	if name, ok := errorNames[e]; ok {
+		return fmt.Sprintf("%s (0x%08x)", name, uint32(e))
 	}
-	if name, ok := errorNames[*code]; ok {
-		return fmt.Sprintf("%s (0x%08x)", name, uint32(*code))
-	}
-	return fmt.Sprintf("NEX error 0x%08x", uint32(*code))
+	return fmt.Sprintf("NEX error 0x%08x", uint32(e))
 }
 
-// IsError reports whether the high bit marks this result as an error.
-func (code NEXError) IsError() bool { return uint32(code)&0x80000000 != 0 }
+func (e NEXError) IsError() bool { return uint32(e)&0x80000000 != 0 }
 
-// ErrorCode finds a known NEX code by its symbolic name.
 func ErrorCode(name string) (NEXError, bool) {
 	for code, registeredName := range errorNames {
 		if registeredName == name {
