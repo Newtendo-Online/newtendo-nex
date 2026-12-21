@@ -85,6 +85,7 @@ secure.ConnectHandler = nex.SecureConnectHandler(
     true,
     2*time.Minute,
 )
+secure.Register(nex.SecureConnectionProtocol{})
 secure.Register(&nex.NATTraversalProtocol{})
 secure.Register(&nex.RankingProtocol{})
 secure.Handle(gameProtocolID, gameMethodID, gameHandler)

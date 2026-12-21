@@ -214,6 +214,8 @@ func (s *Server) OnMessage(socket *gws.Conn, message *gws.Message) {
 
 // Session represents one established (or establishing) NEX connection.
 type Session struct {
+	stationMu    sync.RWMutex
+	stations     []StationURL
 	server       *Server
 	endpoint     *EndPoint
 	ws           *websocket.Conn

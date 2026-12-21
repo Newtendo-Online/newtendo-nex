@@ -87,3 +87,18 @@ func (client *SecureConnectionClient) SendReport(ctx context.Context, reportID u
 	_, err = client.Call(ctx, SecureMethodSendReport, parameters)
 	return err
 }
+
+// ReplaceURL updates one of the caller's advertised stations.
+func (client *SecureConnectionClient) ReplaceURL(ctx context.Context, previous, replacement StationURL) error {
+	params, err := encodeMethodParameters(func(w *Writer) error {
+		if err := previous.MarshalNEX(w); err != nil {
+			return err
+		}
+		return replacement.MarshalNEX(w)
+	})
+	if err != nil {
+		return err
+	}
+	_, err = client.Call(ctx, SecureMethodReplaceURL, params)
+	return err
+}
