@@ -12,8 +12,9 @@ import (
 )
 
 const (
-	PacketMagic      byte = 0x80
-	PacketHeaderSize      = 12
+	PacketMagic        byte = 0x80
+	PacketHeaderSize        = 12
+	StreamTypeRVSecure      = 0x0A
 )
 
 type PacketType uint8
@@ -61,8 +62,10 @@ type Packet struct {
 	Payload             []byte
 }
 
+// HasFlag reports whether the packet has every bit in flag set.
 func (p Packet) HasFlag(flag uint16) bool { return p.Flags&flag != 0 }
 
+// MarshalBinary encodes a Switch PRUDPLite packet and its options.
 func (p Packet) MarshalBinary() ([]byte, error) {
 	if p.Type > PacketPing && p.Type != PacketPiaKeepalive {
 		return nil, fmt.Errorf("%w: unsupported type %d", ErrMalformedPacket, p.Type)
@@ -92,6 +95,7 @@ func (p Packet) MarshalBinary() ([]byte, error) {
 	return data, nil
 }
 
+// marshalOptions encodes the packet options required by its type and flags.
 func (p Packet) marshalOptions() ([]byte, error) {
 	var options []byte
 	put := func(id byte, value []byte) {
@@ -118,6 +122,7 @@ func (p Packet) marshalOptions() ([]byte, error) {
 	return options, nil
 }
 
+// ParsePacket decodes one complete Switch PRUDPLite packet.
 func ParsePacket(data []byte) (Packet, error) {
 	var p Packet
 	if len(data) < PacketHeaderSize || data[0] != PacketMagic {
@@ -145,6 +150,7 @@ func ParsePacket(data []byte) (Packet, error) {
 	return p, nil
 }
 
+// parseOptions decodes the options attached to a packet.
 func (p *Packet) parseOptions(data []byte) error {
 	seenSupport := false
 	for offset := 0; offset < len(data); {
@@ -178,7 +184,9 @@ func (p *Packet) parseOptions(data []byte) error {
 			}
 			p.Signature = append([]byte(nil), value...)
 		default:
-			return fmt.Errorf("%w: unknown option %d", ErrMalformedPacket, id)
+			// Unknown options are skipped rather than rejected: real consoles and
+			// future minor versions can send option IDs this version does not
+			// model yet, and the TLV layout lets us step over them safely.
 		}
 	}
 	if (p.Type == PacketSYN || p.Type == PacketConnect) && !seenSupport {
@@ -187,6 +195,7 @@ func (p *Packet) parseOptions(data []byte) error {
 	return nil
 }
 
+// ConnectionSignature derives the Lite connection signature for a remote address.
 func ConnectionSignature(address string) []byte {
 	host, portText, err := net.SplitHostPort(address)
 	if err == nil {
@@ -209,6 +218,7 @@ func ConnectionSignature(address string) []byte {
 	return value
 }
 
+// LiteSignature computes the PRUDPLite CONNECT signature from the access key.
 func LiteSignature(accessKey string, connectionSignature []byte) []byte {
 	key := md5.Sum([]byte(accessKey))
 	message := append(append([]byte(nil), key[:]...), connectionSignature...)

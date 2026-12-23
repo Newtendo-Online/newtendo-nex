@@ -70,6 +70,7 @@ var errorNames = map[NEXError]string{
 	ErrTransportServerRequest: "Transport::ServerRequestError", ErrTransportNotFound: "Transport::NotFound",
 }
 
+// Error returns the symbolic name and hexadecimal value of the NEX error.
 func (e NEXError) Error() string {
 	if name, ok := errorNames[e]; ok {
 		return fmt.Sprintf("%s (0x%08x)", name, uint32(e))
@@ -77,8 +78,10 @@ func (e NEXError) Error() string {
 	return fmt.Sprintf("NEX error 0x%08x", uint32(e))
 }
 
+// IsError reports whether the NEX result uses the error bit.
 func (e NEXError) IsError() bool { return uint32(e)&0x80000000 != 0 }
 
+// ErrorCode finds a known NEX result by its symbolic name.
 func ErrorCode(name string) (NEXError, bool) {
 	for code, registeredName := range errorNames {
 		if registeredName == name {

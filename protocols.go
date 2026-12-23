@@ -26,11 +26,20 @@ type Protocol interface {
 	Register(*Endpoint)
 }
 
+// methodKey combines protocol and method IDs into one handler-map key.
 func methodKey(protocolID uint16, methodID uint32) uint64 {
 	return uint64(protocolID)<<32 | uint64(methodID)
 }
 
-func checkMethodPayload(reader *Reader) error {
+// registerMethodMap installs every supplied handler under one protocol ID.
+func registerMethodMap(endpoint *Endpoint, protocolID uint16, handlers map[uint32]MethodHandler) {
+	for methodID, handler := range handlers {
+		endpoint.Handle(protocolID, methodID, handler)
+	}
+}
+
+// checkMethodPayload rejects malformed input and unexpected trailing bytes.
+func checkMethodPayload(reader *StreamIn) error {
 	if err := reader.Err(); err != nil {
 		return err
 	}

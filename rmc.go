@@ -48,14 +48,17 @@ func PrepareRMCMessage(settings Settings, mode int, protocol uint16, method, cal
 	return message, nil
 }
 
+// NewRMCRequest builds an RMC request with the supplied settings and body.
 func NewRMCRequest(settings Settings, protocol uint16, method, callID uint32, body []byte) (RMCMessage, error) {
 	return PrepareRMCMessage(settings, RMCModeRequest, protocol, method, callID, body)
 }
 
+// NewRMCResponse builds a successful RMC response with the supplied body.
 func NewRMCResponse(settings Settings, protocol uint16, method, callID uint32, body []byte) (RMCMessage, error) {
 	return PrepareRMCMessage(settings, RMCModeResponse, protocol, method, callID, body)
 }
 
+// NewRMCError builds an RMC error response carrying the given NEX result code.
 func NewRMCError(settings Settings, protocol uint16, method, callID uint32, code uint32) (RMCMessage, error) {
 	message, err := PrepareRMCMessage(settings, RMCModeResponse, protocol, method, callID, nil)
 	if err != nil {
@@ -130,6 +133,7 @@ func (message RMCMessage) Encode() ([]byte, error) {
 	return data, nil
 }
 
+// MarshalBinary implements encoding.BinaryMarshaler using the message settings.
 func (message RMCMessage) MarshalBinary() ([]byte, error) {
 	return message.Encode()
 }

@@ -21,12 +21,15 @@ type Endpoint struct {
 
 type PRUDPEndPoint = Endpoint
 
+// NewEndpoint creates a NEX endpoint bound to one PRUDPLite stream ID.
 func NewEndpoint(streamID byte) *Endpoint {
 	return &Endpoint{StreamID: streamID, handlers: make(map[uint64]MethodHandler), services: make(map[uint16]Protocol)}
 }
 
+// NewPRUDPEndPoint is an alias-style constructor for a PRUDP endpoint.
 func NewPRUDPEndPoint(streamID byte) *Endpoint { return NewEndpoint(streamID) }
 
+// Handle registers a handler for one protocol and method ID pair.
 func (e *Endpoint) Handle(protocolID uint16, methodID uint32, handler MethodHandler) {
 	if e == nil || handler == nil {
 		return
@@ -36,6 +39,7 @@ func (e *Endpoint) Handle(protocolID uint16, methodID uint32, handler MethodHand
 	e.handlers[methodKey(protocolID, methodID)] = handler
 }
 
+// Register installs a protocol and records it on the endpoint.
 func (e *Endpoint) Register(protocol Protocol) {
 	if e == nil || protocol == nil {
 		return
@@ -46,12 +50,14 @@ func (e *Endpoint) Register(protocol Protocol) {
 	protocol.Register(e)
 }
 
+// RegisterProtocols installs each supplied protocol on the endpoint.
 func (e *Endpoint) RegisterProtocols(protocols ...Protocol) {
 	for _, protocol := range protocols {
 		e.Register(protocol)
 	}
 }
 
+// ProtocolIDs returns the registered protocol IDs in ascending order.
 func (e *Endpoint) ProtocolIDs() []uint16 {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
@@ -63,6 +69,7 @@ func (e *Endpoint) ProtocolIDs() []uint16 {
 	return ids
 }
 
+// lookup finds the handler registered for a protocol and method pair.
 func (e *Endpoint) lookup(protocolID uint16, methodID uint32) MethodHandler {
 	e.mu.RLock()
 	defer e.mu.RUnlock()

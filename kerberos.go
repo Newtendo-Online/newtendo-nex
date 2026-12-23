@@ -129,14 +129,16 @@ func (ticket ServerTicket) Fresh(now time.Time, maxAge time.Duration) bool {
 	return age >= 0 && age <= maxAge
 }
 
+// MarshalBinary serializes the server-side ticket fields without encryption.
 func (ticket ServerTicket) MarshalBinary() ([]byte, error) {
-	writer := NewWriter()
+	writer := NewStreamOut()
 	writer.Uint64(uint64(ticket.Issued))
 	writer.Uint64(ticket.SourcePID)
 	writer.data = append(writer.data, ticket.SessionKey...)
 	return writer.Bytes()
 }
 
+// ParseServerTicket decodes the plaintext fields of an internal server ticket.
 func ParseServerTicket(data []byte, keySize int) (ServerTicket, error) {
 	if keySize != 16 && keySize != 32 {
 		return ServerTicket{}, errors.New("nex: invalid ticket session key size")
@@ -145,7 +147,7 @@ func ParseServerTicket(data []byte, keySize int) (ServerTicket, error) {
 		return ServerTicket{}, errors.New("nex: invalid internal ticket length")
 	}
 
-	reader := NewReader(data)
+	reader := NewStreamIn(data)
 	ticket := ServerTicket{
 		Issued:    DateTime(reader.Uint64()),
 		SourcePID: reader.Uint64(),
@@ -160,7 +162,7 @@ func (ticket ClientTicket) MarshalBinary(sourceKey []byte) ([]byte, error) {
 		return nil, errors.New("nex: Switch session key must be 16 or 32 bytes")
 	}
 
-	writer := NewWriter()
+	writer := NewStreamOut()
 	writer.data = append(writer.data, ticket.SessionKey...)
 	writer.Uint64(ticket.TargetPID)
 	writer.Buffer(ticket.Internal)
@@ -185,7 +187,7 @@ func ParseClientTicket(data, sourceKey []byte, keySize int) (ClientTicket, error
 		return ClientTicket{}, err
 	}
 
-	reader := NewReader(plaintext)
+	reader := NewStreamIn(plaintext)
 	ticket := ClientTicket{
 		SessionKey: append([]byte(nil), reader.take(keySize)...),
 		TargetPID:  reader.Uint64(),
@@ -230,7 +232,7 @@ func MakeInternalTicket(targetKey []byte, ticket ServerTicket) ([]byte, error) {
 		return nil, err
 	}
 
-	writer := NewWriter()
+	writer := NewStreamOut()
 	writer.Buffer(randomKey)
 	writer.Buffer(ciphertext)
 	return writer.Bytes()
@@ -255,7 +257,7 @@ func OpenInternalTicket(data, targetKey []byte, keySize int, newFormat bool) (Se
 	key := append([]byte(nil), targetKey...)
 	ciphertext := data
 	if newFormat {
-		reader := NewReader(data)
+		reader := NewStreamIn(data)
 		randomKey := reader.Buffer()
 		ciphertext = reader.Buffer()
 		if err := reader.Err(); err != nil {
@@ -331,10 +333,10 @@ func IssueTicketWithSettings(settings Settings, sourceKey, targetKey []byte, sou
 // BuildSecureConnectPayload creates the pair of NEX Buffers used by secure
 // server CONNECT: the internal ticket and encrypted PID/CID/check value.
 func BuildSecureConnectPayload(ticket ClientTicket, sourcePID uint64, connectionID, responseCheck uint32) ([]byte, error) {
-	writer := NewWriter()
+	writer := NewStreamOut()
 	writer.Buffer(ticket.Internal)
 
-	authenticator := NewWriter()
+	authenticator := NewStreamOut()
 	authenticator.Uint64(sourcePID)
 	authenticator.Uint32(connectionID)
 	authenticator.Uint32(responseCheck)
@@ -352,7 +354,7 @@ func BuildSecureConnectPayload(ticket ClientTicket, sourcePID uint64, connection
 
 // ParseSecureConnectPayload reverses BuildSecureConnectPayload for servers.
 func ParseSecureConnectPayload(data, targetKey []byte, keySize int, newFormat bool) (ServerTicket, uint32, uint32, error) {
-	reader := NewReader(data)
+	reader := NewStreamIn(data)
 	internal := reader.Buffer()
 	authenticator := reader.Buffer()
 	if err := reader.Err(); err != nil {
@@ -367,7 +369,7 @@ func ParseSecureConnectPayload(data, targetKey []byte, keySize int, newFormat bo
 	if err != nil {
 		return ServerTicket{}, 0, 0, err
 	}
-	authReader := NewReader(plaintext)
+	authReader := NewStreamIn(plaintext)
 	pid := authReader.Uint64()
 	connectionID := authReader.Uint32()
 	responseCheck := authReader.Uint32()
@@ -394,13 +396,13 @@ func SecureConnectHandler(targetKey []byte, keySize int, newFormat bool, maxAge 
 		session.PID = PID(ticket.SourcePID)
 		session.ConnectionID = connectionID
 
-		checkWriter := NewWriter()
+		checkWriter := NewStreamOut()
 		checkWriter.Uint32(responseCheck + 1)
 		checkData, err := checkWriter.Bytes()
 		if err != nil {
 			return nil, uint32(ErrCoreInitialization)
 		}
-		responseWriter := NewWriter()
+		responseWriter := NewStreamOut()
 		responseWriter.Buffer(checkData)
 		response, err := responseWriter.Bytes()
 		if err != nil {

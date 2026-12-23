@@ -14,10 +14,12 @@ type ProtocolClient struct {
 	ProtocolID uint16
 }
 
+// NewProtocolClient binds an RMC invoker to one protocol ID.
 func NewProtocolClient(invoker RMCInvoker, protocolID uint16) ProtocolClient {
 	return ProtocolClient{Invoker: invoker, ProtocolID: protocolID}
 }
 
+// Call invokes a method and returns its response body.
 func (c ProtocolClient) Call(ctx context.Context, methodID uint32, parameters []byte) ([]byte, error) {
 	if c.Invoker == nil {
 		return nil, errors.New("nex: protocol client has no transport")
@@ -35,8 +37,17 @@ func (c ProtocolClient) Call(ctx context.Context, methodID uint32, parameters []
 	return append([]byte(nil), message.Body...), nil
 }
 
-func (c ProtocolClient) CallTyped(ctx context.Context, methodID uint32, encode func(*Writer) error, decode func(*Reader) error) error {
-	writer := NewWriter()
+// CallTyped encodes method parameters and decodes the response with NEX streams.
+func (c ProtocolClient) CallTyped(ctx context.Context, methodID uint32, encode func(*StreamOut) error, decode func(*StreamIn) error) error {
+	return c.CallTypedWithSettings(ctx, DefaultSettings(), methodID, encode, decode)
+}
+
+// CallTypedWithSettings encodes and decodes a method using the supplied NEX profile.
+func (c ProtocolClient) CallTypedWithSettings(ctx context.Context, settings Settings, methodID uint32, encode func(*StreamOut) error, decode func(*StreamIn) error) error {
+	writer, err := NewStreamOutWithSettings(settings)
+	if err != nil {
+		return err
+	}
 	if encode != nil {
 		if err := encode(writer); err != nil {
 			return err
@@ -50,7 +61,10 @@ func (c ProtocolClient) CallTyped(ctx context.Context, methodID uint32, encode f
 	if err != nil {
 		return err
 	}
-	reader := NewReader(response)
+	reader, err := NewStreamInWithSettings(response, settings)
+	if err != nil {
+		return err
+	}
 	if decode != nil {
 		if err := decode(reader); err != nil {
 			return err

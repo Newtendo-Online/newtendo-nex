@@ -23,9 +23,11 @@ type Settings struct {
 }
 
 // DefaultSettings returns the Switch PRUDPLite NEX profile.
+// DefaultSettings returns the standard Switch NEX and PRUDPLite profile.
 func DefaultSettings() Settings {
 	return Settings{
 		PIDSize:       8,
+		NEXVersion:    40000,
 		StructHeader:  true,
 		FragmentSize:  1300,
 		KeySize:       32,
@@ -35,6 +37,7 @@ func DefaultSettings() Settings {
 }
 
 // NewSettings returns the default Switch profile configured for a title.
+// NewSettings returns the Switch profile with a title's access key and NEX version.
 func NewSettings(accessKey string, nexVersion uint32) Settings {
 	settings := DefaultSettings()
 	settings.AccessKey = accessKey
@@ -43,6 +46,7 @@ func NewSettings(accessKey string, nexVersion uint32) Settings {
 }
 
 // Validate checks that the settings describe a supported NEX profile.
+// Validate checks that all configured wire-format values are supported.
 func (settings Settings) Validate() error {
 	if settings.PIDSize != 4 && settings.PIDSize != 8 {
 		return fmt.Errorf("nex: PID size must be 4 or 8 bytes, got %d", settings.PIDSize)
@@ -63,6 +67,7 @@ func (settings Settings) Validate() error {
 }
 
 // DeriveKey applies this profile's NEX Kerberos key derivation.
+// DeriveKey applies the selected Kerberos source-key derivation algorithm.
 func (settings Settings) DeriveKey(password []byte, pid uint64) ([]byte, error) {
 	if err := settings.Validate(); err != nil {
 		return nil, err
